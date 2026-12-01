@@ -36,7 +36,7 @@ npm run build
 npm run dev
 ```
 
-請依 `.env.example` 設定環境變數。不得將 Supabase service-role key 或其他秘密值提交到 GitHub。
+請依 `.env.example` 設定環境變數。不得將 Supabase Secret key 或其他秘密值提交到 GitHub。
 
 ## 部署前置作業
 
