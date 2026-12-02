@@ -18,6 +18,7 @@ let tpexDate = currentRocDate;
 let tpexQuoteDate = currentRocDate;
 let tpexInstitutionalTimeoutsRemaining = 0;
 let tpexInstitutionalRequestCount = 0;
+let tpexInstitutionalEmpty = false;
 let tpexLegacyShouldFail = false;
 let tpexOpenApiShouldFail = false;
 let tpexMissingQuoteCode = null;
@@ -86,6 +87,9 @@ async function mockFetch(input) {
 
   if (url.pathname.endsWith("/tpex_3insti_daily_trading")) {
     tpexInstitutionalRequestCount++;
+    if (tpexInstitutionalEmpty) {
+      return response([{ Date: tpexDate, SecuritiesCompanyCode: "0000" }]);
+    }
     if (tpexInstitutionalTimeoutsRemaining > 0) {
       tpexInstitutionalTimeoutsRemaining--;
       throw new Error("The operation was aborted due to timeout");
@@ -180,6 +184,7 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(hasCurrentSnapshotSchema(matching), true);
   assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 1 }), false);
   assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 3 }), false);
+  assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 4 }), false);
   const legacySnapshot = { ...matching };
   delete legacySnapshot.snapshotSchemaVersion;
   assert.equal(hasCurrentSnapshotSchema(legacySnapshot), false);
@@ -207,7 +212,17 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(tpexInstitutionalRequestCount - requestsBeforeFailure, 2);
   assert.equal(failedOtc.otcForeignCashNetShares.value, null);
   assert.match(failedOtc.otcForeignCashNetShares.note, /第 2 次擷取失敗/);
+  assert.equal(failedOtc.foreignMarketFlows.find((market) => market.market === "上櫃").flowStatus, "unavailable");
   tpexInstitutionalTimeoutsRemaining = 0;
+
+  // A successful response with no eligible ordinary shares is distinct from a failed source.
+  tpexInstitutionalEmpty = true;
+  const emptyOtc = await buildSnapshot();
+  const emptyOtcMarket = emptyOtc.foreignMarketFlows.find((market) => market.market === "上櫃");
+  assert.equal(emptyOtcMarket.flowStatus, "empty");
+  assert.equal(emptyOtcMarket.asOf, expectedDate);
+  assert.equal(emptyOtcMarket.stockCount, 0);
+  tpexInstitutionalEmpty = false;
 
   const listed = matching.foreignMarketFlows.find((market) => market.market === "上市");
   const otc = matching.foreignMarketFlows.find((market) => market.market === "上櫃");
@@ -221,6 +236,8 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(otc.priceAsOf, expectedDate);
   assert.equal(otc.quoteSourceAsOf, expectedDate);
   assert.equal(otc.quoteStatus, "matched");
+  assert.equal(listed.flowStatus, "available");
+  assert.equal(otc.flowStatus, "available");
   assert.equal(otc.pricedStockCount, 2);
   assert.equal(otc.unmatchedStocks.length, 0);
   assert.match(otc.quoteDiagnostic, /官網指定日期資料/);
