@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, ExternalLink, RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
 import {
+  analyzeCashFuturesAlignment,
+  countRecentDirections,
+  summarizeMetricTrend,
+} from "@/lib/analysis";
+import {
   CartesianGrid,
   Line,
   LineChart,
@@ -179,6 +184,24 @@ function formatTrendValue(value: number | null, option: TrendOption) {
   })} ${option.unit}`;
 }
 
+function signedValue(value: number | null, divisor: number, digits: number, unit: string) {
+  if (value === null) return "尚待更多資料";
+  const scaled = value / divisor;
+  const sign = scaled > 0 ? "+" : "";
+  return `${sign}${scaled.toLocaleString("zh-TW", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })} ${unit}`;
+}
+
+function sampleRangeText(summary: { count: number; required: number; fromDate: string | null; toDate: string | null }) {
+  if (summary.count === 0) return "目前沒有有效資料";
+  const dates = summary.fromDate === summary.toDate
+    ? summary.toDate
+    : `${summary.fromDate} 至 ${summary.toDate}`;
+  return `${summary.count}/${summary.required} 筆有效資料｜${dates}`;
+}
+
 function MetricCard({ title, m, desc }: { title: string; m: Metric; desc: string }) {
   return (
     <div className="metric">
@@ -265,9 +288,16 @@ export default function Home() {
       : null;
 
   const recentRows = [...visibleRows].reverse().slice(0, 10);
-  const recentScores = history.filter((row) => row.score !== null).slice(-7);
-  const positiveScores = recentScores.filter((row) => (row.score ?? 0) >= 67).length;
-  const negativeScores = recentScores.filter((row) => (row.score ?? 0) <= 33).length;
+  const directionCounts = countRecentDirections(history, 7);
+  const cashFuturesAlignment = analyzeCashFuturesAlignment(
+    data?.foreignCashNetShares.value ?? null,
+    data?.futuresNetOi.value ?? null,
+  );
+  const cashMomentum = summarizeMetricTrend(history, "foreignCashNetShares", 5);
+  const futuresMomentum = summarizeMetricTrend(history, "futuresNetOi", 5);
+  const lendingMomentum = summarizeMetricTrend(history, "securitiesLendingSellBalance", 5);
+  const marginMomentum = summarizeMetricTrend(history, "marginShortBalance", 5);
+  const indexMomentum = summarizeMetricTrend(history, "marketIndex", 5);
 
   return (
     <main className="wrap">
@@ -488,19 +518,19 @@ export default function Home() {
                 <h2>最近七筆已評分快照</h2>
                 <div className="recent-direction">
                   <div className="direction-item">
-                    <strong>{positiveScores}</strong>
+                    <strong>{directionCounts.bullish}</strong>
                     <span>偏多</span>
                   </div>
                   <div className="direction-item">
-                    <strong>{recentScores.filter((row) => row.score !== null && row.score > 33 && row.score < 67).length}</strong>
+                    <strong>{directionCounts.neutral}</strong>
                     <span>中性</span>
                   </div>
                   <div className="direction-item">
-                    <strong>{negativeScores}</strong>
+                    <strong>{directionCounts.bearish}</strong>
                     <span>偏空</span>
                   </div>
                 </div>
-                <div className="muted">統計最近最多七筆有分數的存檔快照；目前共 {recentScores.length} 筆。這是歷史分類次數，不是未來走勢預測。</div>
+                <div className="muted">統計最近最多七筆有分數的存檔快照；目前共 {directionCounts.count} 筆。這是歷史分類次數，不是未來走勢預測。</div>
               </div>
               <div className="panel">
                 <h2>趨勢觀察原則</h2>
@@ -508,6 +538,67 @@ export default function Home() {
                 <div className="reason"><TrendingDown size={14} style={{ verticalAlign: "middle", marginRight: 7 }} />借券賣出與融券是不同制度的市場資料，不可直接當成外資空單。</div>
                 <div className="muted">方向分數為簡化觀察指標，尚未經過歷史回測校準；資料日期不一致時應分開閱讀。</div>
               </div>
+            </div>
+          </section>
+
+          <section className="section panel analytics-panel">
+            <div className="analytics-heading">
+              <div>
+                <div className="eyebrow">POSITION STRUCTURE & MOMENTUM</div>
+                <h2 className="trend-title">多空訊號結構與短期動能</h2>
+                <div className="muted">先檢查現貨與期貨是否同向，再觀察最近五筆不同資料日期的變化。</div>
+              </div>
+            </div>
+
+            <div className={`alignment-box ${cashFuturesAlignment.tone}`}>
+              <div className="alignment-label">現貨 × 期貨關係檢查</div>
+              <strong>{cashFuturesAlignment.title}</strong>
+              <p>{cashFuturesAlignment.detail}</p>
+              <small>現貨資料日：{data.foreignCashNetShares.asOf ?? "未取得"}｜期貨資料日：{data.futuresNetOi.asOf ?? "未取得"}</small>
+            </div>
+
+            <div className="momentum-title-row">
+              <h3>最近五筆存檔快照動能</h3>
+              <span>不是保證連續五個交易日；每項指標按自己的資料日期去重。</span>
+            </div>
+            <div className="momentum-grid">
+              <article className="momentum-card">
+                <span className="momentum-label">外資現貨累計淨買賣</span>
+                <strong>{cashMomentum.total === null ? "尚無資料" : signedValue(cashMomentum.total, 100000000, 2, "億股")}</strong>
+                <small>{sampleRangeText(cashMomentum)}</small>
+                <p>最近五筆有效資料的股數加總。正值為淨買超，負值為淨賣超。</p>
+              </article>
+              <article className="momentum-card">
+                <span className="momentum-label">台指期淨未平倉變化</span>
+                <strong>{signedValue(futuresMomentum.change, 1, 0, "口")}</strong>
+                <small>{sampleRangeText(futuresMomentum)}</small>
+                <p>最新值減去觀察區間第一筆；正值代表淨未平倉增加，不直接等同新增多單。</p>
+              </article>
+              <article className="momentum-card">
+                <span className="momentum-label">借券賣出餘額變化</span>
+                <strong>{signedValue(lendingMomentum.change, 100000000, 2, "億股")}</strong>
+                <small>{sampleRangeText(lendingMomentum)}</small>
+                <p>全市場借券賣出餘額的首末差額，不是外資專屬部位。</p>
+              </article>
+              <article className="momentum-card">
+                <span className="momentum-label">融券餘額變化</span>
+                <strong>{signedValue(marginMomentum.change, 1, 0, "張")}</strong>
+                <small>{sampleRangeText(marginMomentum)}</small>
+                <p>上市市場融券餘額的首末差額，不能辨認外資融券部位。</p>
+              </article>
+              <article className="momentum-card">
+                <span className="momentum-label">加權指數區間變化</span>
+                <strong>{indexMomentum.percentChange === null
+                  ? "尚待更多資料"
+                  : `${indexMomentum.percentChange > 0 ? "+" : ""}${indexMomentum.percentChange.toFixed(2)}%`}</strong>
+                <small>{sampleRangeText(indexMomentum)}</small>
+                <p>以所選區間第一筆至最後一筆指數計算漲跌幅；資料日期以指數來源為準。</p>
+              </article>
+            </div>
+
+            <div className="analytics-note">
+              <strong>模型使用原則</strong>
+              <span>此階段是可解釋的描述性分析，不是價格預測模型。五筆資料不足以進行可靠的統計推論；必須持續累積樣本，之後才評估 20 日動能、相關性與歷史回測。</span>
             </div>
           </section>
 
