@@ -179,3 +179,44 @@ assert.equal(noStockDataBrief.cards[0].confidence,"unavailable");
 assert.equal(noStockDataBrief.cards[2].confidence,"unavailable");
 
 console.log("PASS: combined listed/OTC strategy, separate-market date mismatch, directional breadth, hedge interpretation, sector ranking, and unavailable-data behavior");
+
+
+const duplicateDateBrief = buildStrategyBrief({
+  cash:metric(900000000,"2026-12-01"),
+  futures:metric(25000,"2026-12-01"),
+  breadth:{
+    asOf:"2026-12-01",stockCount:4,netShares:900000000,
+    netBuyStocks:3,netSellStocks:1,netFlatStocks:0,
+    netBuyRatio:0.75,netSellRatio:0.25,pricedStockCount:4,
+    industryClassifiedCount:4,priceAsOf:"2026-12-01",markets:[],
+  },
+  history:[
+    {trade_date:"2026-11-27",payload:{combinedForeignCashNetShares:{value:1,asOf:"2026-11-27"}}},
+    {trade_date:"2026-11-28",payload:{combinedForeignCashNetShares:{value:2,asOf:"2026-11-28"}}},
+    {trade_date:"2026-11-30",payload:{combinedForeignCashNetShares:{value:3,asOf:"2026-11-30"}}},
+    {trade_date:"2026-12-01",payload:{combinedForeignCashNetShares:{value:4,asOf:"2026-12-01"}}},
+  ],
+});
+assert.match(duplicateDateBrief.cards[0].evidence.join(" "),/4 個交易日/);
+assert.equal(duplicateDateBrief.cards[0].confidence,"low");
+
+const allOutflowBrief = buildStrategyBrief({
+  cash:metric(-500000000),
+  futures:metric(-25000),
+  breadth:{
+    asOf:"2026-12-01",stockCount:4,netShares:-500000000,
+    netBuyStocks:0,netSellStocks:4,netFlatStocks:0,
+    netBuyRatio:0,netSellRatio:1,pricedStockCount:4,
+    industryClassifiedCount:4,priceAsOf:"2026-12-01",markets:[],
+  },
+  sectors:[
+    sector("合併","半導體業",2,0,2,-200000000,-20000000000),
+    sector("合併","金融業",2,0,2,-300000000,-30000000000),
+  ],
+});
+assert.equal(allOutflowBrief.topSectors.length,0);
+assert.equal(allOutflowBrief.weakSectors.length,2);
+assert.match(allOutflowBrief.cards[2].headline,/淨流出/);
+assert.doesNotMatch(allOutflowBrief.cards[2].headline,/淨流入/);
+
+console.log("PASS: duplicate-date continuity guard and no false sector-inflow labels when all priced sectors are negative");
