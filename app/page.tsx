@@ -46,6 +46,7 @@ type HistoryMarketFlow = {
   topBuys:HistoryRankedStock[];
   topSells:HistoryRankedStock[];
   unmatchedStocks?:UnmatchedQuoteStock[];
+  pricedStockCodes?:string[];
 };
 
 type HistoryPayload = {
@@ -693,11 +694,15 @@ export default function Home() {
                 </article>
                 <article className="strategy-detail-card">
                   <h3>未配對歷史追蹤（近 20 個市場資料日）</h3>
-                  <p className="muted">以市場、股票代號及官方資料日去重；同一天重複刷新不會增加發生天數。</p>
+                  <p className="muted">以市場、股票代號及官方資料日去重；只有後續快照明確列入成功配對代號，才標示恢復。</p>
                   {(strategyBrief?.persistence.quoteIssues ?? []).map((issue) => (
                     <div className="persistence-row" key={issue.market + "-" + issue.code}>
                       <strong>{issue.market}｜{issue.code} {issue.name}</strong>
-                      <span>{issue.currentlyUnmatched ? "目前仍未配對" : "後續資料日已恢復配對"}｜{issue.occurrenceDays}/{issue.observedDays} 日發生</span>
+                      <span>{issue.resolutionStatus === "still-unmatched"
+                        ? "目前仍未配對"
+                        : issue.resolutionStatus === "recovered"
+                          ? "已確認恢復配對"
+                          : "後續資料日未觀察到此股"}｜{issue.occurrenceDays}/{issue.observedDays} 日發生</span>
                       <small>首次 {issue.firstSeenDate}｜最近 {issue.lastSeenDate}｜{issue.reason}</small>
                     </div>
                   ))}
