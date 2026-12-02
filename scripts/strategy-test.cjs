@@ -122,6 +122,7 @@ assert.equal(brief.cards.length,3);
 assert.match(brief.cards[0].headline,/個股分化|廣泛型/);
 assert.equal(brief.cards[1].headline,"現貨與期貨同向偏多");
 assert.equal(brief.cards[2].title,"產業輪動與個股選擇");
+assert.equal(brief.sectorRankingBasis,"estimated-net-flow");
 assert.equal(brief.topSectors[0].industry,"半導體業");
 assert.equal(brief.weakSectors[0].industry,"金融保險業");
 assert.equal(brief.topBuys.some((item)=>item.market==="上櫃" && item.code==="6488"),true);
@@ -168,8 +169,10 @@ assert.match(separatedBrief.cards[0].headline,/日期未對齊/);
 assert.equal(separatedBrief.cards[0].tone,"warning");
 assert.match(separatedBrief.cards[0].evidence.join(" "),/上市/);
 assert.match(separatedBrief.cards[0].evidence.join(" "),/上櫃/);
+assert.match(separatedBrief.cards[1].headline,/上市與上櫃現貨日期尚未對齊/);
 assert.match(separatedBrief.cards[2].headline,/日期未對齊/);
 assert.equal(separatedBrief.cards[2].tone,"warning");
+assert.equal(separatedBrief.sectorRankingBasis,"unavailable");
 
 const noStockDataBrief = buildStrategyBrief({
   cash:metric(-10000000),
@@ -216,6 +219,7 @@ const allOutflowBrief = buildStrategyBrief({
 });
 assert.equal(allOutflowBrief.topSectors.length,0);
 assert.equal(allOutflowBrief.weakSectors.length,2);
+assert.equal(allOutflowBrief.sectorRankingBasis,"estimated-net-flow");
 assert.match(allOutflowBrief.cards[2].headline,/淨流出/);
 assert.doesNotMatch(allOutflowBrief.cards[2].headline,/淨流入/);
 
