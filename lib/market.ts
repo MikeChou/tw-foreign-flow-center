@@ -270,6 +270,38 @@ async function getTpexJson(url: string, timeoutMs = 6500): Promise<any> {
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
 }
+
+const TPEX_INSTITUTIONAL_TIMEOUT_MS = 18000;
+const TPEX_INSTITUTIONAL_MAX_ATTEMPTS = 2;
+
+async function getTpexInstitutionalJson(): Promise<any> {
+  let lastError: unknown = null;
+  for (let attempt = 1; attempt <= TPEX_INSTITUTIONAL_MAX_ATTEMPTS; attempt++) {
+    try {
+      return await getTpexJson(TPEX_INSTITUTIONAL, TPEX_INSTITUTIONAL_TIMEOUT_MS);
+    } catch (error: unknown) {
+      lastError = error;
+      const message = error instanceof Error ? error.message : "未知網路錯誤";
+      const statusMatch = message.match(/\\bHTTP\\s+(\\d{3})\\b/i);
+      const status = statusMatch ? Number(statusMatch[1]) : null;
+      const retryable = status === null
+        || status === 408
+        || status === 425
+        || status === 429
+        || (status >= 500 && status <= 599);
+      if (!retryable || attempt === TPEX_INSTITUTIONAL_MAX_ATTEMPTS) {
+        throw new Error(`第 ${attempt} 次擷取失敗：${message}`);
+      }
+      console.warn("[market] TPEx institutional feed request failed; retrying.", {
+        attempt,
+        maxAttempts: TPEX_INSTITUTIONAL_MAX_ATTEMPTS,
+        message,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 700 * attempt));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("上櫃三大法人資料擷取失敗");
+}
 type RawForeignStockFlow = {
   market: MarketName;
   code: string;
@@ -316,7 +348,7 @@ async function latestT86(): Promise<{value:number|null; date:string|null; note:s
 
 async function latestTpexInstitutional(): Promise<{value:number|null;date:string|null;note:string;stocks:RawForeignStockFlow[]}> {
   try {
-    const rows = await getJson(TPEX_INSTITUTIONAL);
+    const rows = await getTpexInstitutionalJson();
     if (!Array.isArray(rows) || !rows.length) throw new Error("上櫃三大法人資料為空");
     const first = rows.find((row:any)=>row && row.Date);
     const date = normalizeDate(first?.Date);
