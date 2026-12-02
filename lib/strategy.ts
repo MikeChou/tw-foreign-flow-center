@@ -24,14 +24,22 @@ export type StrategyCard = {
   watchNext: string[];
 };
 
+type HistoricalRankedStock = Pick<ForeignStockFlow,"market"|"code"|"name"|"industry"|"netShares">;
+type HistoricalMarketFlow = {
+  market:"上市"|"上櫃";
+  asOf:string|null;
+  topBuys:HistoricalRankedStock[];
+  topSells:HistoricalRankedStock[];
+};
+
 export type StrategyHistoryRow = {
   trade_date: string;
   payload?: {
     combinedForeignCashNetShares?: { value?: number | null; asOf?: string | null };
     foreignCashNetShares?: { value?: number | null; asOf?: string | null };
-    foreignFlowBreadth?: ForeignFlowBreadth;
+    foreignFlowBreadth?: { asOf?: string | null };
     foreignSectorFlows?: ForeignSectorFlow[];
-    foreignMarketFlows?: ForeignMarketFlowSnapshot[];
+    foreignMarketFlows?: HistoricalMarketFlow[];
   };
 };
 
