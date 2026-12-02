@@ -41,6 +41,13 @@ export async function GET() {
           Boolean(data?.payload?.otcForeignCashNetShares) &&
           Boolean(data?.payload?.combinedForeignCashNetShares) &&
           Array.isArray(data?.payload?.foreignMarketFlows) &&
+          data.payload.foreignMarketFlows.length === 2 &&
+          data.payload.foreignMarketFlows.every((market: any) =>
+            market.flowStatus === "available" &&
+            Boolean(market.asOf) &&
+            market.stockCount > 0 &&
+            market.quoteStatus !== "unavailable"
+          ) &&
           Array.isArray(data?.payload?.topForeignBuys) &&
           Array.isArray(data?.payload?.topForeignSells) &&
           Array.isArray(data?.payload?.foreignSectorFlows);
