@@ -2,8 +2,12 @@ import type {
   ForeignFlowBreadth,
   ForeignSectorFlow,
   ForeignStockFlow,
-  Metric,
 } from "@/lib/market";
+
+type StrategyMetric = {
+  value: number | null;
+  asOf: string | null;
+};
 
 export type StrategyConfidence = "low" | "medium" | "high" | "unavailable";
 export type StrategyTone = "bullish" | "bearish" | "warning" | "neutral" | "unavailable";
@@ -61,7 +65,7 @@ function formatPct(value: number | null, digits = 1) {
 }
 
 function directionalCard(
-  cash: Metric,
+  cash: StrategyMetric,
   breadth: ForeignFlowBreadth | null | undefined,
   history: StrategyHistoryRow[],
 ): StrategyCard {
@@ -122,7 +126,7 @@ function directionalCard(
   };
 }
 
-function hedgingCard(cash: Metric, futures: Metric): StrategyCard {
+function hedgingCard(cash: StrategyMetric, futures: StrategyMetric): StrategyCard {
   if (cash.value === null || futures.value === null || !cash.asOf || cash.asOf !== futures.asOf) {
     return {
       id: "hedging",
