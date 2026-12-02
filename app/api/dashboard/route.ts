@@ -31,7 +31,12 @@ export async function GET() {
         const savedAt = Date.parse(data.payload.fetchedAt ?? "");
         const ageMs = Date.now() - savedAt;
         const isFresh = Number.isFinite(savedAt) && ageMs >= 0 && ageMs < 36 * 60 * 60 * 1000;
-        if (isFresh) {
+        const hasStrategyData =
+          Boolean(data?.payload?.foreignFlowBreadth) &&
+          Array.isArray(data?.payload?.topForeignBuys) &&
+          Array.isArray(data?.payload?.topForeignSells) &&
+          Array.isArray(data?.payload?.foreignSectorFlows);
+        if (isFresh && hasStrategyData) {
           return NextResponse.json(
             { ...data.payload, dataOrigin: "歷史資料庫快照" },
             { headers: { "Cache-Control": "no-store", "X-Dashboard-Source": "supabase" } }
@@ -48,7 +53,7 @@ export async function GET() {
   try {
     const data = await buildSnapshot();
     return NextResponse.json(
-      { ...data, dataOrigin: "即時官方資料" },
+      { ...data, dataOrigin: "即時官方資料（策略辨識資料）" },
       { headers: { "Cache-Control": "no-store", "X-Dashboard-Source": "live" } }
     );
   } catch (e: unknown) {
