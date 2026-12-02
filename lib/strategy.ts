@@ -1,5 +1,6 @@
 import type {
   ForeignFlowBreadth,
+  ForeignMarketFlowSnapshot,
   ForeignSectorFlow,
   ForeignStockFlow,
 } from "@/lib/market";
@@ -26,6 +27,7 @@ export type StrategyCard = {
 export type StrategyHistoryRow = {
   trade_date: string;
   payload?: {
+    combinedForeignCashNetShares?: { value?: number | null; asOf?: string | null };
     foreignCashNetShares?: { value?: number | null; asOf?: string | null };
     foreignFlowBreadth?: ForeignFlowBreadth;
     foreignSectorFlows?: ForeignSectorFlow[];
@@ -53,7 +55,7 @@ function confidenceForContinuity(signs: number[]): StrategyConfidence {
 
 function latestFlowSigns(history: StrategyHistoryRow[], currentValue: number | null): number[] {
   const values = history
-    .map((row) => row.payload?.foreignCashNetShares?.value)
+    .map((row) => row.payload?.combinedForeignCashNetShares?.value)
     .filter((value): value is number => typeof value === "number" && Number.isFinite(value))
     .slice(-4);
   if (currentValue !== null && Number.isFinite(currentValue)) values.push(currentValue);
@@ -71,15 +73,25 @@ function directionalCard(
 ): StrategyCard {
   const value = cash.value;
   if (value === null || !breadth || breadth.stockCount === 0 || breadth.netBuyRatio === null || breadth.netSellRatio === null) {
+    const marketEvidence = breadth?.markets?.length
+      ? breadth.markets.map((market) =>
+          `${market.market}（${market.asOf ?? "日期未取得"}）：${market.stockCount} 檔，淨買超 ${market.netBuyStocks} 檔、淨賣超 ${market.netSellStocks} 檔，淨買賣超 ${market.netShares.toLocaleString("zh-TW")} 股。`
+        )
+      : ["尚未取得上市或上櫃完整個股買賣超資料。"];
     return {
       id: "directional",
       title: "方向性布局",
-      headline: "個股廣度資料不足，暫不辨識",
-      tone: "unavailable",
-      confidence: "unavailable",
-      evidence: ["尚未取得完整 T86 個股買賣超清單或資料欄位。"],
-      alternativeExplanations: ["資料來源尚未完成，不應以大盤總買賣超取代個股分布。"],
-      watchNext: ["確認 T86 個股資料日期與成交資料日期。", "累積至少三個不同交易日後，再判斷買賣方向是否持續。"],
+      headline: breadth?.markets?.some((market) => market.stockCount > 0)
+        ? "上市與上櫃資料日期未對齊，先分市場研判"
+        : "個股廣度資料不足，暫不辨識",
+      tone: breadth?.markets?.some((market) => market.stockCount > 0) ? "warning" : "unavailable",
+      confidence: breadth?.markets?.some((market) => market.stockCount > 0) ? "low" : "unavailable",
+      evidence: marketEvidence,
+      alternativeExplanations: [
+        "兩市場日期未一致時，不能把不同交易日的買賣超加總成全市場結論。",
+        "外陸資是多家機構彙總資料，無法辨識不同外資機構彼此相反的交易。",
+      ],
+      watchNext: ["待上市與上櫃資料日期一致後，再合併計算全市場買賣廣度。", "累積至少三至五個不同交易日後，再判斷買賣方向是否持續。"],
     };
   }
 
@@ -112,7 +124,7 @@ function directionalCard(
     confidence,
     evidence: [
       `${netLabel} ${Math.abs(value).toLocaleString("zh-TW")} 股。`,
-      `T86 有效個股 ${breadth.stockCount.toLocaleString("zh-TW")} 檔；淨買超 ${breadth.netBuyStocks} 檔（${formatPct(buyRatio)}），淨賣超 ${breadth.netSellStocks} 檔（${formatPct(sellRatio)}）。`,
+      `上市＋上櫃有效普通股 ${breadth.stockCount.toLocaleString("zh-TW")} 檔；淨買超 ${breadth.netBuyStocks} 檔（${formatPct(buyRatio)}），淨賣超 ${breadth.netSellStocks} 檔（${formatPct(sellRatio)}）。`,
       `可用連續方向樣本：${signs.length} 個交易日；目前可信程度：${confidence === "low" ? "低，仍需累積" : confidence === "medium" ? "中，初步連續性" : "高，方向較一致"}。`,
     ],
     alternativeExplanations: [
@@ -152,7 +164,7 @@ function hedgingCard(cash: StrategyMetric, futures: StrategyMetric): StrategyCar
       tone: "warning",
       confidence: "low",
       evidence: [
-        `現貨淨買賣超：${cash.value.toLocaleString("zh-TW")} 股。`,
+        `上市＋上櫃現貨淨買賣超：${cash.value.toLocaleString("zh-TW")} 股。`,
         `臺股期貨未平倉淨額：${futures.value.toLocaleString("zh-TW")} 口。`,
         `兩項資料日期一致：${cash.asOf}。`,
       ],
@@ -174,7 +186,7 @@ function hedgingCard(cash: StrategyMetric, futures: StrategyMetric): StrategyCar
       headline: "其中一項方向接近平衡，暫無明確組合",
       tone: "neutral",
       confidence: "low",
-      evidence: [`現貨：${cash.value.toLocaleString("zh-TW")} 股；期貨淨未平倉：${futures.value.toLocaleString("zh-TW")} 口。`],
+      evidence: [`上市＋上櫃現貨：${cash.value.toLocaleString("zh-TW")} 股；期貨淨未平倉：${futures.value.toLocaleString("zh-TW")} 口。`],
       alternativeExplanations: ["單一市場接近平衡，可能是換倉、短期調整或不同機構交易互相抵銷。"],
       watchNext: ["觀察下一交易日兩種部位是否形成持續方向。"],
     };
@@ -196,22 +208,36 @@ function hedgingCard(cash: StrategyMetric, futures: StrategyMetric): StrategyCar
   };
 }
 
-function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth | null | undefined, history: StrategyHistoryRow[]): {
+function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth | null | undefined, marketFlows: ForeignMarketFlowSnapshot[], history: StrategyHistoryRow[]): {
   card: StrategyCard;
   topSectors: ForeignSectorFlow[];
   weakSectors: ForeignSectorFlow[];
 } {
   if (!sectors.length || !breadth || breadth.stockCount === 0) {
+    const marketEvidence = marketFlows.flatMap((market) => {
+      const leaders = market.sectors.slice(0, 3).map((sector) =>
+        `${sector.industry}：${sector.netBuyCount}/${sector.stockCount} 檔淨買超；${sector.netShares.toLocaleString("zh-TW")} 股。`
+      );
+      return [
+        `${market.market}（資料日 ${market.asOf ?? "未取得"}）：${market.stockCount} 檔有效個股，已分類 ${market.industryClassifiedCount} 檔。`,
+        ...leaders,
+      ];
+    });
     return {
       card: {
         id: "rotation",
         title: "產業輪動與個股選擇",
-        headline: "尚無足夠個股產業資料",
-        tone: "unavailable",
-        confidence: "unavailable",
-        evidence: ["尚未取得可配對的 T86 個股資料與產業分類。"],
-        alternativeExplanations: ["未分類資料不能用來推定產業資金流向。"],
-        watchNext: ["確認產業分類及個股資料日期。"],
+        headline: marketFlows.some((market) => market.stockCount > 0)
+          ? "兩市場資料日期未對齊，產業分布先分開觀察"
+          : "尚無足夠個股產業資料",
+        tone: marketFlows.some((market) => market.stockCount > 0) ? "warning" : "unavailable",
+        confidence: "low",
+        evidence: marketEvidence.length ? marketEvidence : ["尚未取得上市或上櫃個股資料與產業分類。"],
+        alternativeExplanations: [
+          "單一市場的單日產業排名不等於全市場產業輪動。",
+          "資料日期不同時，不能把上市與上櫃產業流量直接相加。",
+        ],
+        watchNext: ["待兩市場資料日期對齊後，再建立跨市場產業排名。", "觀察同一產業是否連續多日獲得外資淨買超。"],
       },
       topSectors:[],
       weakSectors:[],
@@ -225,7 +251,7 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
   });
   const topSectors=ranked.slice(0,3);
   const weakSectors=ranked.slice(-3).reverse();
-  const historicalSectorDays=history.filter(row=>Array.isArray(row.payload?.foreignSectorFlows)).length;
+  const historicalSectorDays=history.filter(row=>Array.isArray(row.payload?.foreignSectorFlows) && row.payload!.foreignSectorFlows!.length>0).length;
 
   const topEvidence=topSectors.length
     ? topSectors.map(sector=>`${sector.industry}（${sector.netBuyCount}/${sector.stockCount} 檔淨買超；${hasEstimatedValues && sector.estimatedNetAmount!==null ? `估算淨流入 ${Math.round(sector.estimatedNetAmount).toLocaleString("zh-TW")} 元` : `買超家數比 ${formatPct(sector.netBuyRatio)}`}）`)
@@ -262,10 +288,11 @@ export function buildStrategyBrief(input:{
   sectors?:ForeignSectorFlow[];
   topBuys?:ForeignStockFlow[];
   topSells?:ForeignStockFlow[];
+  marketFlows?:ForeignMarketFlowSnapshot[];
   history?:StrategyHistoryRow[];
 }):StrategyBrief {
   const history=input.history ?? [];
-  const rotation=rotationCard(input.sectors ?? [],input.breadth,history);
+  const rotation=rotationCard(input.sectors ?? [],input.breadth,input.marketFlows ?? [],history);
   return {
     cards:[
       directionalCard(input.cash,input.breadth,history),
