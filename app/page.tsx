@@ -586,6 +586,85 @@ export default function Home() {
               </div>
             )}
 
+            <div className="strategy-persistence-panel">
+              <div className="strategy-persistence-heading">
+                <h3>多日持續布局觀察</h3>
+                <span>近 20 筆已存檔快照｜按上市與上櫃分開追蹤個股</span>
+              </div>
+              <div className="strategy-coverage">
+                <span>可用合併產業日：{strategyBrief?.persistence.sectorObservedDays ?? 0} 日</span>
+                {(strategyBrief?.persistence.marketObservedDays ?? []).map((item)=>(
+                  <span key={item.market}>{item.market}個股排行：{item.observedDays} 日</span>
+                ))}
+              </div>
+              <div className="strategy-persistence-grid">
+                <article className="strategy-detail-card">
+                  <h3>連續獲得外資淨買超的產業</h3>
+                  <p className="muted">至少 3 個不同交易日，且 60% 以上觀察日方向為正，才列為持續流入候選。</p>
+                  {(strategyBrief?.persistence.inflowSectors ?? []).map((sector)=>(
+                    <div className="persistence-row" key={sector.industry}>
+                      <strong>{sector.industry}</strong>
+                      <span>{sector.positiveDays}/{sector.observedDays} 日偏多</span>
+                      <small>{sector.rankingBasis === "estimated-net-flow"
+                        ? `觀察區間估算淨額 ${formatEstimatedFlow(sector.cumulativeEstimatedNetAmount)}`
+                        : `淨買超家數較多日占 ${(sector.positiveRatio*100).toFixed(0)}%；未以家數推算金額`}</small>
+                    </div>
+                  ))}
+                  {!(strategyBrief?.persistence.inflowSectors.length) ? (
+                    <div className="muted">
+                      {((strategyBrief?.persistence.sectorObservedDays ?? 0) < 3)
+                        ? "至少累積 3 個不同交易日的上市＋上櫃同日資料後，才開始判斷產業持續性。"
+                        : "目前沒有產業達到持續淨流入門檻。"}
+                    </div>
+                  ) : null}
+                </article>
+                <article className="strategy-detail-card">
+                  <h3>連續出現淨賣超的產業</h3>
+                  <p className="muted">同樣要求至少 3 個不同交易日，且 60% 以上觀察日方向為負。</p>
+                  {(strategyBrief?.persistence.outflowSectors ?? []).map((sector)=>(
+                    <div className="persistence-row" key={sector.industry}>
+                      <strong>{sector.industry}</strong>
+                      <span>{sector.negativeDays}/{sector.observedDays} 日偏空</span>
+                      <small>{sector.rankingBasis === "estimated-net-flow"
+                        ? `觀察區間估算淨額 ${formatEstimatedFlow(sector.cumulativeEstimatedNetAmount)}`
+                        : `淨賣超家數較多日占 ${((sector.negativeDays/sector.observedDays)*100).toFixed(0)}%；未以家數推算金額`}</small>
+                    </div>
+                  ))}
+                  {!(strategyBrief?.persistence.outflowSectors.length) ? <div className="muted">目前沒有產業達到持續淨流出門檻。</div> : null}
+                </article>
+              </div>
+              <div className="strategy-persistence-grid">
+                <article className="strategy-detail-card">
+                  <h3>外資反覆列入淨買超前 100 名的個股</h3>
+                  <p className="muted">個股須至少 3 個市場觀察日，且至少兩次出現在該市場淨買超前 100 名；未進榜不代表沒有買超。</p>
+                  {(strategyBrief?.persistence.recurringBuys ?? []).map((stock)=>(
+                    <div className="persistence-row" key={`${stock.market}-${stock.code}`}>
+                      <strong>{stock.market}｜{stock.code} {stock.name}</strong>
+                      <span>{stock.buyAppearances}/{stock.observedDays} 次進入淨買超前 100 名</span>
+                      <small>{stock.industry}｜最後上榜 {stock.latestObservedDate}｜當次淨買超 {stock.latestNetShares.toLocaleString("zh-TW")} 股</small>
+                    </div>
+                  ))}
+                  {!(strategyBrief?.persistence.recurringBuys.length) ? <div className="muted">尚未有個股達到重複買超上榜門檻。</div> : null}
+                </article>
+                <article className="strategy-detail-card">
+                  <h3>外資反覆列入淨賣超前 100 名的個股</h3>
+                  <p className="muted">依上市／上櫃各自的前 100 名榜單追蹤，不把兩市場不同日期混算。</p>
+                  {(strategyBrief?.persistence.recurringSells ?? []).map((stock)=>(
+                    <div className="persistence-row" key={`${stock.market}-${stock.code}`}>
+                      <strong>{stock.market}｜{stock.code} {stock.name}</strong>
+                      <span>{stock.sellAppearances}/{stock.observedDays} 次進入淨賣超前 100 名</span>
+                      <small>{stock.industry}｜最後上榜 {stock.latestObservedDate}｜當次淨賣超 {stock.latestNetShares.toLocaleString("zh-TW")} 股</small>
+                    </div>
+                  ))}
+                  {!(strategyBrief?.persistence.recurringSells.length) ? <div className="muted">尚未有個股達到重複賣超上榜門檻。</div> : null}
+                </article>
+              </div>
+              <div className="analytics-note">
+                <strong>樣本限制</strong>
+                <span>目前歷史資料只從這個策略版本正式部署並每日存檔後開始完整累積。前 3 個交易日只顯示單日資料，不會把單日排名說成連續布局；個股上榜次數只計算前 100 名快照。</span>
+              </div>
+            </div>
+
             <div className="strategy-disclaimer">
               **解讀原則：** 公開資料只能推估可能策略，不能確認外資各機構的真實意圖。個股資金估算採淨買賣股數乘同日收盤價，不是實際成交金額；資料日期不一致時不配對。
             </div>
