@@ -221,6 +221,11 @@ function formatEstimatedFlow(value: number | null) {
   return `${value > 0 ? "+" : value < 0 ? "−" : ""}${scaled}`;
 }
 
+function formatDailyChange(value: number | null) {
+  if (value === null) return "股價日變動未配對";
+  return `股價 ${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+}
+
 function confidenceLabel(value: string) {
   if (value === "high") return "較高";
   if (value === "medium") return "中等";
@@ -467,7 +472,7 @@ export default function Home() {
                       </div>
                       <div className="stock-flow">
                         <strong className="flow-positive">+{stock.netShares.toLocaleString("zh-TW")} 股</strong>
-                        <small>{formatEstimatedFlow(stock.estimatedNetAmount)}｜量比 {stock.netToVolumePct===null?"未配對":`${stock.netToVolumePct.toFixed(1)}%`}</small>
+                        <small>{formatEstimatedFlow(stock.estimatedNetAmount)}｜淨額／成交量 {stock.netToVolumePct===null?"未配對":`${stock.netToVolumePct.toFixed(1)}%`}｜{formatDailyChange(stock.dailyChangePct)}</small>
                       </div>
                     </div>
                   ))}
@@ -503,7 +508,7 @@ export default function Home() {
                   <div className="sector-row" key={sector.industry}>
                     <strong>{sector.industry}</strong>
                     <span>{formatEstimatedFlow(sector.estimatedNetAmount)}</span>
-                    <small>{sector.netBuyCount}/{sector.stockCount} 檔淨買超</small>
+                    <small>{sector.netBuyCount}/{sector.stockCount} 檔淨買超｜價量配對 {sector.pricedStockCount}/{sector.stockCount}</small>
                   </div>
                 ))}
                 {!(strategyBrief?.topSectors.length) ? <div className="muted">產業分類或價量資料尚未完成配對。</div> : null}
@@ -515,7 +520,7 @@ export default function Home() {
                   <div className="sector-row" key={sector.industry}>
                     <strong>{sector.industry}</strong>
                     <span>{formatEstimatedFlow(sector.estimatedNetAmount)}</span>
-                    <small>{sector.netSellCount}/{sector.stockCount} 檔淨賣超</small>
+                    <small>{sector.netSellCount}/{sector.stockCount} 檔淨賣超｜價量配對 {sector.pricedStockCount}/{sector.stockCount}</small>
                   </div>
                 ))}
                 {!(strategyBrief?.weakSectors.length) ? <div className="muted">產業分類或價量資料尚未完成配對。</div> : null}
