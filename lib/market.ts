@@ -42,6 +42,7 @@ export type ForeignFlowBreadth = {
   netBuyRatio: number | null;
   netSellRatio: number | null;
   pricedStockCount: number;
+  industryClassifiedCount: number;
   priceAsOf: string | null;
 };
 
@@ -200,7 +201,7 @@ async function enrichForeignFlows(stocks:RawForeignStockFlow[], date:string|null
 }> {
   if (!date || !stocks.length) {
     return {
-      breadth:{asOf:date,stockCount:0,netBuyStocks:0,netSellStocks:0,netFlatStocks:0,netBuyRatio:null,netSellRatio:null,pricedStockCount:0,priceAsOf:null},
+      breadth:{asOf:date,stockCount:0,netBuyStocks:0,netSellStocks:0,netFlatStocks:0,netBuyRatio:null,netSellRatio:null,pricedStockCount:0,industryClassifiedCount:0,priceAsOf:null},
       topBuys:[],topSells:[],sectors:[],
     };
   }
@@ -231,6 +232,7 @@ async function enrichForeignFlows(stocks:RawForeignStockFlow[], date:string|null
   const netFlatStocks = enriched.length-netBuyStocks-netSellStocks;
   const bySector = new Map<string,ForeignStockFlow[]>();
   for (const stock of enriched) {
+    if (stock.industry === "未分類") continue;
     const group = bySector.get(stock.industry) ?? [];
     group.push(stock);
     bySector.set(stock.industry,group);
@@ -255,7 +257,8 @@ async function enrichForeignFlows(stocks:RawForeignStockFlow[], date:string|null
     return b.netShares-a.netShares;
   });
 
-  const useEstimatedAmount = enriched.some(row=>row.estimatedNetAmount!==null);
+  const pricedCount = enriched.filter(row=>row.closePrice!==null).length;
+  const useEstimatedAmount = prices.asOf === date && pricedCount / enriched.length >= 0.8;
   const rankValue=(row:ForeignStockFlow)=>useEstimatedAmount
     ? (row.estimatedNetAmount ?? 0)
     : row.netShares;
@@ -271,7 +274,8 @@ async function enrichForeignFlows(stocks:RawForeignStockFlow[], date:string|null
       netFlatStocks,
       netBuyRatio:enriched.length?netBuyStocks/enriched.length:null,
       netSellRatio:enriched.length?netSellStocks/enriched.length:null,
-      pricedStockCount:enriched.filter(row=>row.closePrice!==null).length,
+      pricedStockCount:pricedCount,
+      industryClassifiedCount:enriched.filter(row=>row.industry!=="未分類").length,
       priceAsOf:prices.asOf,
     },
     topBuys,
