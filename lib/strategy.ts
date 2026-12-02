@@ -362,7 +362,7 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
     history
       .filter((row)=>Array.isArray(row.payload?.foreignSectorFlows) && row.payload!.foreignSectorFlows!.some((sector)=>sector.market === "合併"))
       .map((row)=>row.payload?.foreignFlowBreadth?.asOf || row.trade_date)
-      .filter((date)=>Boolean(date) && date !== cash.asOf)
+      .filter((date)=>Boolean(date) && date !== breadth?.asOf)
   );
   const historicalSectorDays=historicalSectorDates.size;
   const marketStockCount=marketFlows.reduce((sum,market)=>sum+market.stockCount,0);
