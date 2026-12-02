@@ -16,9 +16,14 @@ const currentRocDate = `${String(Number(currentDate.slice(0, 4)) - 1911).padStar
 let taifexDate = currentDate;
 let tpexDate = currentRocDate;
 let tpexQuoteDate = currentRocDate;
+let tpexLegacyShouldFail = false;
+let tpexOpenApiShouldFail = false;
 
 function response(body) {
   return { ok: true, status: 200, json: async () => body };
+}
+function failure(status) {
+  return { ok: false, status, json: async () => ({ error: `HTTP ${status}` }) };
 }
 
 async function mockFetch(input) {
@@ -103,7 +108,23 @@ async function mockFetch(input) {
     ]);
   }
 
+  if (url.pathname.endsWith("/www/zh-tw/afterTrading/otc")) {
+    assert.equal(url.searchParams.get("type"), "EW");
+    assert.equal(url.searchParams.get("response"), "json");
+    if (tpexLegacyShouldFail) return failure(403);
+    return response({
+      stat: "ok",
+      date: tpexQuoteDate,
+      fields: ["代號","名稱","收盤","漲跌","開盤","最高","最低","成交股數","成交金額(元)","成交筆數"],
+      data: [
+        ["6488","環球晶","500","5","495","510","490","10,000","5,000,000","100"],
+        ["5274","信驊","3,000","-30","3,030","3,100","2,950","5,000","15,000,000","50"],
+      ],
+    });
+  }
+
   if (url.pathname.endsWith("/tpex_mainboard_daily_close_quotes")) {
+    if (tpexOpenApiShouldFail) return failure(403);
     return response([
       { " Date ": tpexQuoteDate, " SecuritiesCompanyCode ": "6488", CompanyName: "環球晶", " Close ": "500", Change: "5", " TradingShares ": "10,000" },
       { Date: tpexQuoteDate, SecuritiesCompanyCode: "5274", CompanyName: "信驊", Close: "3,000", Change: "-30", TradingShares: "5,000" },
@@ -166,11 +187,30 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(otc.quoteSourceAsOf, expectedDate);
   assert.equal(otc.quoteStatus, "matched");
   assert.equal(otc.pricedStockCount, 2);
+  assert.match(otc.quoteDiagnostic, /官網指定日期資料/);
   assert.equal(listed.quoteStatus, "matched");
   assert.equal(listed.topBuys.find((stock) => stock.code === "2330").industry, "半導體業");
   assert.equal(listed.topSells.find((stock) => stock.code === "2317").industry, "其他電子業");
   assert.equal(otc.topBuys.find((stock) => stock.code === "6488").estimatedNetAmount, 250000);
   assert.ok(matching.foreignSectorFlows.some((sector) => sector.industry === "半導體業"));
+
+  // If the TPEx website endpoint rejects a cloud request, the official OpenAPI
+  // daily-close endpoint remains a same-date fallback.
+  tpexLegacyShouldFail = true;
+  const otcOpenApiFallback = await buildSnapshot();
+  const otcFallbackMarket = otcOpenApiFallback.foreignMarketFlows.find((market) => market.market === "上櫃");
+  assert.equal(otcFallbackMarket.quoteStatus, "matched");
+  assert.equal(otcFallbackMarket.pricedStockCount, 2);
+  assert.match(otcFallbackMarket.quoteDiagnostic, /OpenAPI daily close/);
+
+  // If both official routes fail, the dashboard keeps the failure reason visible.
+  tpexOpenApiShouldFail = true;
+  const otcUnavailable = await buildSnapshot();
+  const otcUnavailableMarket = otcUnavailable.foreignMarketFlows.find((market) => market.market === "上櫃");
+  assert.equal(otcUnavailableMarket.quoteStatus, "unavailable");
+  assert.match(otcUnavailableMarket.quoteDiagnostic, /HTTP 403/);
+  tpexLegacyShouldFail = false;
+  tpexOpenApiShouldFail = false;
 
   assert.equal(matching.foreignFlowBreadth.asOf, expectedDate);
   assert.equal(matching.foreignFlowBreadth.stockCount, 4);
