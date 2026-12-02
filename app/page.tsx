@@ -39,6 +39,14 @@ type HistoryMetric = {
   note?: string;
 };
 
+type HistoryRankedStock = Pick<ForeignStockFlow,"market"|"code"|"name"|"industry"|"netShares">;
+type HistoryMarketFlow = {
+  market:"上市"|"上櫃";
+  asOf:string|null;
+  topBuys:HistoryRankedStock[];
+  topSells:HistoryRankedStock[];
+};
+
 type HistoryPayload = {
   score?: number | null;
   overall?: string;
@@ -49,8 +57,8 @@ type HistoryPayload = {
   securitiesLendingSellBalance?: HistoryMetric;
   marginShortBalance?: HistoryMetric;
   marketIndex?: HistoryMetric;
-  foreignFlowBreadth?: ForeignFlowBreadth;
-  foreignMarketFlows?: ForeignMarketFlowSnapshot[];
+  foreignFlowBreadth?: { asOf?: string | null };
+  foreignMarketFlows?: HistoryMarketFlow[];
   foreignSectorFlows?: ForeignSectorFlow[];
 };
 
