@@ -471,9 +471,14 @@ export default function Home() {
             </div>
 
             <div className="strategy-coverage">
-              {(data.foreignFlowBreadth?.markets ?? []).map((market) => (
+              {(data.foreignMarketFlows ?? []).map((market) => (
                 <span key={market.market}>
-                  {market.market}｜資料日 {market.asOf ?? "未取得"}｜{market.stockCount} 檔個股｜淨買 {market.netBuyStocks}／淨賣 {market.netSellStocks}｜價量配對 {market.pricedStockCount} 檔
+                  {market.market}｜外資資料日 {market.asOf ?? "未取得"}｜行情來源日 {market.quoteSourceAsOf ?? "未取得"}｜{market.stockCount} 檔個股｜淨買 {market.netBuyStocks}／淨賣 {market.netSellStocks}｜價量配對 {market.pricedStockCount} 檔
+                  ｜{market.quoteStatus === "matched" ? "行情配對成功"
+                    : market.quoteStatus === "date-mismatch" ? "行情日期不同，暫不配對"
+                    : market.quoteStatus === "no-valid-price-rows" ? "日期相同但未解析到行情列"
+                    : market.quoteStatus === "partial-coverage" ? "行情配對未達八成"
+                    : "行情來源暫不可用"}
                 </span>
               ))}
               <span>
