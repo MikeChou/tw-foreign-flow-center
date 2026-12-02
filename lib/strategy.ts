@@ -256,8 +256,8 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
 }
 
 export function buildStrategyBrief(input:{
-  cash:Metric;
-  futures:Metric;
+  cash:StrategyMetric;
+  futures:StrategyMetric;
   breadth?:ForeignFlowBreadth|null;
   sectors?:ForeignSectorFlow[];
   topBuys?:ForeignStockFlow[];
