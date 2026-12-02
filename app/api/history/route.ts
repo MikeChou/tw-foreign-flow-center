@@ -36,8 +36,70 @@ export async function GET() {
     );
   }
 
+  const ascendingRows = (data ?? []).reverse();
+  const rows = ascendingRows.map((row, index) => {
+    const payload = row.payload ?? {};
+    const includeStockRankings = index >= Math.max(0, ascendingRows.length - 20);
+
+    const foreignMarketFlows = includeStockRankings
+      ? (payload.foreignMarketFlows ?? []).map((market: any) => ({
+          market: market.market,
+          asOf: market.asOf,
+          topBuys: (market.topBuys ?? []).map((stock: any) => ({
+            market: stock.market,
+            code: stock.code,
+            name: stock.name,
+            industry: stock.industry,
+            netShares: stock.netShares,
+          })),
+          topSells: (market.topSells ?? []).map((stock: any) => ({
+            market: stock.market,
+            code: stock.code,
+            name: stock.name,
+            industry: stock.industry,
+            netShares: stock.netShares,
+          })),
+        }))
+      : undefined;
+
+    const foreignSectorFlows = (payload.foreignSectorFlows ?? []).map((sector: any) => ({
+      market: sector.market,
+      industry: sector.industry,
+      stockCount: sector.stockCount,
+      netBuyCount: sector.netBuyCount,
+      netSellCount: sector.netSellCount,
+      netFlatCount: sector.netFlatCount,
+      netBuyRatio: sector.netBuyRatio,
+      netShares: sector.netShares,
+      estimatedNetAmount: sector.estimatedNetAmount,
+      pricedStockCount: sector.pricedStockCount,
+    }));
+
+    return {
+      trade_date: row.trade_date,
+      overall: row.overall,
+      score: row.score,
+      payload: {
+        score: payload.score,
+        overall: payload.overall,
+        foreignCashNetShares: payload.foreignCashNetShares,
+        otcForeignCashNetShares: payload.otcForeignCashNetShares,
+        combinedForeignCashNetShares: payload.combinedForeignCashNetShares,
+        futuresNetOi: payload.futuresNetOi,
+        securitiesLendingSellBalance: payload.securitiesLendingSellBalance,
+        marginShortBalance: payload.marginShortBalance,
+        marketIndex: payload.marketIndex,
+        foreignFlowBreadth: payload.foreignFlowBreadth
+          ? { asOf: payload.foreignFlowBreadth.asOf }
+          : undefined,
+        foreignSectorFlows,
+        ...(foreignMarketFlows ? { foreignMarketFlows } : {}),
+      },
+    };
+  });
+
   return NextResponse.json(
-    { configured: true, count: count ?? 0, rows: (data ?? []).reverse() },
+    { configured: true, count: count ?? 0, rows },
     { headers: { "Cache-Control": "no-store" } }
   );
 }
