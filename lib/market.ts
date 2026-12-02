@@ -52,6 +52,7 @@ export type ForeignMarketBreadth = {
   priceAsOf: string | null;
   quoteSourceAsOf?: string | null;
   quoteStatus?: "matched" | "date-mismatch" | "unavailable" | "no-valid-price-rows" | "partial-coverage";
+  quoteDiagnostic?: string | null;
 };
 
 export type ForeignMarketFlowSnapshot = ForeignMarketBreadth & {
@@ -100,11 +101,19 @@ export type Snapshot = {
 const TWSE_T86 = "https://www.twse.com.tw/rwd/zh/fund/T86";
 const TPEX_INSTITUTIONAL = "https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading";
 const TPEX_QUOTES = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes";
+const TPEX_QUOTES_FALLBACK = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes";
+const TPEX_AFTER_TRADING_OTC = "https://www.tpex.org.tw/www/zh-tw/afterTrading/otc";
 const TPEX_COMPANY_PROFILE = "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O";
 const TWSE_MARGIN = "https://www.twse.com.tw/rwd/zh/marginTrading/MI_MARGN";
 const TWSE_SBL = "https://www.twse.com.tw/rwd/zh/marginTrading/TWT93U";
 const TAIFEX_FUTURES = "https://openapi.taifex.com.tw/v1/MarketDataOfMajorInstitutionalTradersDetailsOfFuturesContractsBytheDate";
-const headers = { "User-Agent": "Mozilla/5.0 (compatible; TWForeignFlowCenter/0.1)", Accept: "application/json,text/plain,*/*" };
+const headers = { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36", Accept: "application/json,text/plain,*/*" };
+const tpexHeaders = {
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  Accept: "application/json,text/plain,*/*",
+  Referer: "https://www.tpex.org.tw/",
+  Origin: "https://www.tpex.org.tw",
+};
 
 function n(v: unknown): number | null {
   if (v === null || v === undefined || v === "" || v === "--") return null;
@@ -161,11 +170,39 @@ function firstMatchingValue(row: Record<string, unknown>, predicate: (key: strin
 }
 const INDUSTRY_ALIASES: Record<string,string> = {
   "金融保險業":"金融業",
+  "金融業":"金融業",
   "觀光餐旅業":"觀光餐旅",
+  "觀光餐旅":"觀光餐旅",
+  "生技醫療":"生技醫療業",
+  "生技醫療業":"生技醫療業",
+  "居家生活業":"居家生活",
 };
 
 function canonicalIndustry(value:string) {
-  return INDUSTRY_ALIASES[value] ?? value;
+  return INDUSTRY_ALIASES[String(value ?? "").trim()] ?? String(value ?? "").trim();
+}
+
+function extractIndustryCode(rawValue:string): string | null {
+  const prefix = String(rawValue ?? "").trim().slice(0,2);
+  if (prefix.length !== 2) return null;
+  const first = prefix.charCodeAt(0);
+  const second = prefix.charCodeAt(1);
+  return first >= 48 && first <= 57 && second >= 48 && second <= 57 ? prefix : null;
+}
+
+function industryNameFromSource(rawValue:string, market:MarketName):string {
+  const raw = String(rawValue ?? "").trim();
+  if (!raw) return "未分類";
+  const code = extractIndustryCode(raw);
+  const dictionary = market === "上市"
+    ? LISTED_INDUSTRY_NAMES
+    : { ...LISTED_INDUSTRY_NAMES, ...TPEX_INDUSTRY_NAMES };
+  if (code && dictionary[code]) return canonicalIndustry(dictionary[code]);
+  const descriptiveText = code
+    ? raw.slice(2).replace(/^[\\s:：、._-]+/,"").trim()
+    : raw;
+  if (!descriptiveText || !/[一-龥]/.test(descriptiveText)) return "未分類";
+  return canonicalIndustry(descriptiveText);
 }
 
 const LISTED_INDUSTRY_NAMES: Record<string,string> = {
@@ -194,6 +231,15 @@ async function getJson(url: string): Promise<any> {
   const r = await fetch(url, { headers, cache: "no-store", signal: AbortSignal.timeout(18000) });
   if (!r.ok) throw new Error(`來源回應 ${r.status}`);
   return r.json();
+}
+async function getTpexJson(url: string, timeoutMs = 6500): Promise<any> {
+  const response = await fetch(url, {
+    headers: tpexHeaders,
+    cache: "no-store",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
 }
 type RawForeignStockFlow = {
   market: MarketName;
@@ -300,44 +346,124 @@ async function getStockIndustryMap(market:MarketName): Promise<Map<string,string
     const rawIndustry = market === "上市"
       ? String(row["產業別"] ?? "").trim()
       : String(row["SecuritiesIndustryCode"] ?? "").trim();
-    const industryCode = rawIndustry.match(/^\\d{2}/)?.[0] ?? rawIndustry;
-    const industry = market === "上市"
-      ? canonicalIndustry(LISTED_INDUSTRY_NAMES[industryCode] ?? rawIndustry)
-      : canonicalIndustry(TPEX_INDUSTRY_NAMES[industryCode] ?? "");
-    if (code && industry && industryCode !== "80" && industry !== "管理股票") map.set(code,industry);
+    const industryCode = extractIndustryCode(rawIndustry);
+    const industry = industryNameFromSource(rawIndustry,market);
+    if (code && industry !== "未分類" && industryCode !== "80" && industry !== "管理股票") map.set(code,industry);
   }
   return map;
 }
 
-async function getLatestOtcMarketRows(expectedDate:string): Promise<{
+type OtcQuoteRows = {
   asOf:string|null;
   rows:Map<string,{volume:number;close:number;changePct:number|null}>;
-}> {
-  try {
-    const raw = await getJson(TPEX_QUOTES);
-    if (!Array.isArray(raw)) throw new Error("上櫃個股日成交資料格式不符");
-    const firstDateRow = raw.find((row:any)=>objectValue(row,["Date","日期"]) !== undefined);
-    const asOf = normalizeDate(firstDateRow ? objectValue(firstDateRow,["Date","日期"]) : null);
-    const rows = new Map<string,{volume:number;close:number;changePct:number|null}>();
-    if (!asOf || asOf !== expectedDate) return {asOf,rows};
-    for (const row of raw) {
-      // Normalize keys because some TPEx OpenAPI endpoints have whitespace
-      // variations in field names; also tolerate documented Chinese aliases.
-      const code = String(objectValue(row,["SecuritiesCompanyCode","證券代號","Code"]) ?? "").trim();
-      if (!isStockCode(code)) continue;
-      const volume = n(objectValue(row,["TradingShares","成交股數","成交股數(股)","TotalTradeShares"]));
-      const close = n(objectValue(row,["Close","ClosingPrice","收盤價","收盤"]));
-      const change = n(objectValue(row,["Change","漲跌價差","漲跌"]));
-      const previousClose = close !== null && change !== null ? close - change : null;
-      const changePct = previousClose !== null && previousClose > 0 && change !== null
-        ? (change / previousClose) * 100
-        : null;
-      if (volume !== null && close !== null) rows.set(code,{volume,close,changePct});
-    }
-    return {asOf,rows};
-  } catch {
-    return {asOf:null,rows:new Map()};
+  diagnostic:string|null;
+};
+
+function parseOtcOpenApiQuotes(raw:any, expectedDate:string):OtcQuoteRows {
+  if (!Array.isArray(raw) || raw.length===0) throw new Error("OpenAPI 行情回傳不是有效資料陣列");
+  const firstDateRow = raw.find((row:any)=>objectValue(row,["Date","日期"]) !== undefined);
+  const asOf = normalizeDate(firstDateRow ? objectValue(firstDateRow,["Date","日期"]) : null);
+  if (!asOf) throw new Error("OpenAPI 行情缺少可辨識的資料日期");
+  if (asOf !== expectedDate) throw new Error(`OpenAPI 行情日期 ${asOf}，外資資料日期 ${expectedDate}`);
+
+  const rows = new Map<string,{volume:number;close:number;changePct:number|null}>();
+  for (const row of raw) {
+    const code = String(objectValue(row,["SecuritiesCompanyCode","證券代號","Code"]) ?? "").trim();
+    if (!isStockCode(code)) continue;
+    const volume = n(objectValue(row,["TradingShares","TradeVolume","成交股數","成交股數(股)","TotalTradeShares"]));
+    const close = n(objectValue(row,["Close","ClosingPrice","收盤價","收盤"]));
+    const change = n(objectValue(row,["Change","漲跌價差","漲跌"]));
+    const previousClose = close !== null && change !== null ? close - change : null;
+    const changePct = previousClose !== null && previousClose > 0 && change !== null
+      ? (change / previousClose) * 100
+      : null;
+    if (volume !== null && close !== null) rows.set(code,{volume,close,changePct});
   }
+  if (rows.size===0) throw new Error("OpenAPI 行情已回應，但沒有成功解析普通股價量欄位");
+  return {asOf,rows,diagnostic:null};
+}
+
+function cleanTpexFieldName(value:unknown):string {
+  return String(value ?? "")
+    .replace(/<br\\s*\\/?>/gi,"")
+    .replace(/<[^>]*>/g,"")
+    .replace(/\\s+/g,"")
+    .replace(/（/g,"(")
+    .replace(/）/g,")")
+    .trim();
+}
+
+function parseOtcAfterTradingQuotes(raw:any, expectedDate:string):OtcQuoteRows {
+  if (raw?.stat && String(raw.stat).toLowerCase()!=="ok") {
+    throw new Error(`官網行情回應狀態：${String(raw.stat)}`);
+  }
+  const table = extractTable(raw,5);
+  if (!table) throw new Error("官網日期行情沒有回傳可解析的欄位或資料列");
+
+  const labels = table.fields.map(cleanTpexFieldName);
+  const findColumn = (names:string[]) => labels.findIndex((label)=>names.includes(label));
+  const codeIx = findColumn(["代號","證券代號","股票代號"]);
+  const closeIx = findColumn(["收盤","收盤價"]);
+  const changeIx = findColumn(["漲跌","漲跌價差"]);
+  const volumeIx = findColumn(["成交股數","成交股數(股)"]);
+  if ([codeIx,closeIx,changeIx,volumeIx].some((index)=>index<0)) {
+    throw new Error(`官網行情欄位無法辨識：${labels.slice(0,12).join("、")}`);
+  }
+
+  const asOf = normalizeDate(raw?.date ?? raw?.Date ?? expectedDate);
+  if (!asOf) throw new Error("官網行情沒有可辨識的資料日期");
+  if (asOf !== expectedDate) throw new Error(`官網行情日期 ${asOf}，外資資料日期 ${expectedDate}`);
+
+  const rows = new Map<string,{volume:number;close:number;changePct:number|null}>();
+  for (const row of table.rows) {
+    if (!Array.isArray(row)) continue;
+    const code = String(row[codeIx] ?? "").trim();
+    if (!isStockCode(code)) continue;
+    const volume = n(row[volumeIx]);
+    const close = n(row[closeIx]);
+    const change = n(row[changeIx]);
+    const previousClose = close !== null && change !== null ? close-change : null;
+    const changePct = previousClose !== null && previousClose>0 && change!==null
+      ? (change/previousClose)*100
+      : null;
+    if (volume!==null && close!==null) rows.set(code,{volume,close,changePct});
+  }
+  if (rows.size===0) throw new Error("官網日期行情已回應，但沒有成功解析普通股價量欄位");
+  return {asOf,rows,diagnostic:"已使用櫃買中心官網指定日期行情備援（afterTrading/otc，type=EW）"};
+}
+
+async function getLatestOtcMarketRows(expectedDate:string): Promise<OtcQuoteRows> {
+  const failures:string[]=[];
+  const dateParameter=expectedDate.replace(/-/g,"/");
+
+  const legacyUrl = new URL(TPEX_AFTER_TRADING_OTC);
+  legacyUrl.searchParams.set("date",dateParameter);
+  legacyUrl.searchParams.set("type","EW");
+  legacyUrl.searchParams.set("response","json");
+  try {
+    const raw=await getTpexJson(legacyUrl.toString(),5500);
+    return parseOtcAfterTradingQuotes(raw,expectedDate);
+  } catch (error:unknown) {
+    failures.push(`官網日期行情：${error instanceof Error ? error.message : "未知錯誤"}`);
+  }
+
+  for (const [label,url] of [
+    ["OpenAPI daily close",TPEX_QUOTES],
+    ["OpenAPI close quotes",TPEX_QUOTES_FALLBACK],
+  ] as const) {
+    try {
+      const raw=await getTpexJson(url,4500);
+      const parsed=parseOtcOpenApiQuotes(raw,expectedDate);
+      parsed.diagnostic=`官網日期行情不可用（${failures[0]}）；已使用櫃買中心 OpenAPI ${label} 備援`;
+      return parsed;
+    } catch (error:unknown) {
+      failures.push(`${label}：${error instanceof Error ? error.message : "未知錯誤"}`);
+    }
+  }
+
+  const diagnostic=failures.join("；");
+  console.warn("[market] TPEx quote enrichment unavailable.",diagnostic);
+  return {asOf:null,rows:new Map(),diagnostic};
 }
 
 async function getLatestStockMarketRows(expectedDate:string): Promise<{
@@ -374,7 +500,7 @@ function buildMarketFlowSnapshot(
   stocks:RawForeignStockFlow[],
   date:string|null,
   industries:Map<string,string>,
-  prices:{asOf:string|null;rows:Map<string,{volume:number;close:number;changePct:number|null}>},
+  prices:{asOf:string|null;rows:Map<string,{volume:number;close:number;changePct:number|null}>;diagnostic?:string|null},
 ):ForeignMarketFlowSnapshot {
   const enriched:ForeignStockFlow[] = stocks.map(stock=>{
     const price = prices.rows.get(stock.code);
@@ -450,6 +576,7 @@ function buildMarketFlowSnapshot(
     priceAsOf:quoteStatus==="matched" ? prices.asOf : null,
     quoteSourceAsOf:prices.asOf,
     quoteStatus,
+    quoteDiagnostic:prices.diagnostic ?? null,
     topBuys,
     topSells,
     sectors,
@@ -478,7 +605,7 @@ async function enrichForeignMarkets(
   const listedIndustries=listedIndustryResult.status==="fulfilled"?listedIndustryResult.value:new Map<string,string>();
   const otcIndustries=otcIndustryResult.status==="fulfilled"?otcIndustryResult.value:new Map<string,string>();
   const listedPrices=listedPriceResult.status==="fulfilled"?listedPriceResult.value:{asOf:null,rows:new Map<string,{volume:number;close:number;changePct:number|null}>()};
-  const otcPrices=otcPriceResult.status==="fulfilled"?otcPriceResult.value:{asOf:null,rows:new Map<string,{volume:number;close:number;changePct:number|null}>()};
+  const otcPrices=otcPriceResult.status==="fulfilled"?otcPriceResult.value:{asOf:null,rows:new Map<string,{volume:number;close:number;changePct:number|null}>(),diagnostic:"上櫃行情擷取程序未成功完成"};
 
   const listed=buildMarketFlowSnapshot("上市",listedStocks,listedDate,listedIndustries,listedPrices);
   const otc=buildMarketFlowSnapshot("上櫃",otcStocks,otcDate,otcIndustries,otcPrices);
