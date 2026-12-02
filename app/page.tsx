@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, ExternalLink, RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
+import type { ForeignFlowBreadth, ForeignSectorFlow, ForeignStockFlow } from "@/lib/market";
+import { buildStrategyBrief } from "@/lib/strategy";
 import {
   analyzeCashFuturesAlignment,
   analyzeHistoricalRelationships,
@@ -45,6 +47,8 @@ type HistoryPayload = {
   securitiesLendingSellBalance?: HistoryMetric;
   marginShortBalance?: HistoryMetric;
   marketIndex?: HistoryMetric;
+  foreignFlowBreadth?: ForeignFlowBreadth;
+  foreignSectorFlows?: ForeignSectorFlow[];
 };
 
 type HistoryRow = {
@@ -63,6 +67,10 @@ type DashboardData = {
   securitiesLendingSellBalance: Metric;
   marginShortBalance: Metric;
   marketIndex: Metric;
+  foreignFlowBreadth?: ForeignFlowBreadth;
+  topForeignBuys?: ForeignStockFlow[];
+  topForeignSells?: ForeignStockFlow[];
+  foreignSectorFlows?: ForeignSectorFlow[];
   overall: string;
   score: number | null;
   reasons: string[];
@@ -204,6 +212,22 @@ function sampleRangeText(summary: { count: number; required: number; fromDate: s
   return `${summary.count}/${summary.required} 筆有效資料｜${dates}`;
 }
 
+function formatEstimatedFlow(value: number | null) {
+  if (value === null) return "未估算";
+  const abs = Math.abs(value);
+  const scaled = abs >= 100000000 ? `${(abs / 100000000).toFixed(2)} 億元`
+    : abs >= 10000 ? `${(abs / 10000).toFixed(0)} 萬元`
+    : `${Math.round(abs).toLocaleString("zh-TW")} 元`;
+  return `${value > 0 ? "+" : value < 0 ? "−" : ""}${scaled}`;
+}
+
+function confidenceLabel(value: string) {
+  if (value === "high") return "較高";
+  if (value === "medium") return "中等";
+  if (value === "low") return "低／待累積";
+  return "資料不足";
+}
+
 function correlationText(summary: { count: number; minimumSamples: number; coefficient: number | null }) {
   if (summary.count < summary.minimumSamples) {
     return `尚需 ${summary.minimumSamples - summary.count} 組有效配對，達到門檻後才顯示相關係數。`;
@@ -316,6 +340,18 @@ export default function Home() {
     () => analyzeHistoricalRelationships(history, 20),
     [history],
   );
+  const strategyBrief = useMemo(
+    () => data ? buildStrategyBrief({
+      cash: data.foreignCashNetShares,
+      futures: data.futuresNetOi,
+      breadth: data.foreignFlowBreadth,
+      sectors: data.foreignSectorFlows,
+      topBuys: data.topForeignBuys,
+      topSells: data.topForeignSells,
+      history,
+    }) : null,
+    [data, history],
+  );
   const rollingResearch = useMemo(
     () => [20, 60].map((days) => ({
       days,
@@ -377,6 +413,117 @@ export default function Home() {
             <MetricCard title="全市場借券賣出餘額" m={data.securitiesLendingSellBalance} desc="借券後實際賣出、尚未回補的市場餘額；不是外資專屬。" />
             <MetricCard title="上市市場融券餘額" m={data.marginShortBalance} desc="一般融券餘額總量；不代表外資融券部位。" />
             <MetricCard title="加權股價指數" m={data.marketIndex} desc="證交所集中市場加權指數收盤值。" />
+          </section>
+
+          <section className="section panel strategy-intelligence-panel">
+            <div className="strategy-header">
+              <div>
+                <div className="eyebrow">FOREIGN STRATEGY INTELLIGENCE</div>
+                <h2 className="trend-title">外資核心策略研判</h2>
+                <div className="muted">不是只看買超或賣超，而是檢查方向性布局、避險對沖與產業／個股選擇的證據。</div>
+              </div>
+              <div className="history-count">
+                <strong>{data.foreignFlowBreadth?.stockCount ?? 0}</strong>
+                <span>檔個股樣本</span>
+              </div>
+            </div>
+
+            <div className="strategy-coverage">
+              <span>外資個股資料日：{data.foreignFlowBreadth?.asOf ?? "尚未取得"}</span>
+              <span>同日成交資料：{data.foreignFlowBreadth?.priceAsOf ?? "尚未配對"}</span>
+              <span>已配對價量：{data.foreignFlowBreadth?.pricedStockCount ?? 0} 檔</span>
+              <span>產業分組：{data.foreignSectorFlows?.filter(s => s.industry !== "未分類").length ?? 0} 組</span>
+            </div>
+
+            <div className="strategy-card-grid">
+              {strategyBrief?.cards.map((card) => (
+                <article className={`strategy-card tone-${card.tone}`} key={card.id}>
+                  <div className="strategy-card-top">
+                    <span className="strategy-card-title">{card.title}</span>
+                    <span className={`confidence confidence-${card.confidence}`}>可信程度：{confidenceLabel(card.confidence)}</span>
+                  </div>
+                  <h3>{card.headline}</h3>
+                  <div className="strategy-subtitle">支持證據</div>
+                  {card.evidence.map((item, index) => <p className="strategy-evidence" key={index}>{item}</p>)}
+                  <div className="strategy-subtitle">其他可能解釋</div>
+                  {card.alternativeExplanations.map((item, index) => <p className="strategy-muted" key={index}>{item}</p>)}
+                  <div className="strategy-subtitle">後續觀察</div>
+                  {card.watchNext.map((item, index) => <p className="strategy-watch" key={index}>{item}</p>)}
+                </article>
+              ))}
+            </div>
+
+            <div className="strategy-detail-grid">
+              <article className="strategy-detail-card">
+                <h3>外資淨買超前 10 名</h3>
+                <p className="muted">依當日淨買超股數及同日收盤價估算值排序；估算值不是外資實際成交金額。</p>
+                <div className="strategy-stock-list">
+                  {(strategyBrief?.topBuys ?? []).slice(0,10).map(stock=>(
+                    <div className="strategy-stock-row" key={stock.code}>
+                      <div className="stock-name">
+                        <strong>{stock.code} {stock.name}</strong>
+                        <small>{stock.industry}</small>
+                      </div>
+                      <div className="stock-flow">
+                        <strong className="flow-positive">+{stock.netShares.toLocaleString("zh-TW")} 股</strong>
+                        <small>{formatEstimatedFlow(stock.estimatedNetAmount)}｜量比 {stock.netToVolumePct===null?"未配對":`${stock.netToVolumePct.toFixed(1)}%`}</small>
+                      </div>
+                    </div>
+                  ))}
+                  {!(strategyBrief?.topBuys.length) ? <div className="muted">尚無個股排行資料。</div> : null}
+                </div>
+              </article>
+              <article className="strategy-detail-card">
+                <h3>外資淨賣超前 10 名</h3>
+                <p className="muted">依當日淨賣超股數及同日收盤價估算值排序；請注意單日流量不等於持倉變化。</p>
+                <div className="strategy-stock-list">
+                  {(strategyBrief?.topSells ?? []).slice(0,10).map(stock=>(
+                    <div className="strategy-stock-row" key={stock.code}>
+                      <div className="stock-name">
+                        <strong>{stock.code} {stock.name}</strong>
+                        <small>{stock.industry}</small>
+                      </div>
+                      <div className="stock-flow">
+                        <strong className="flow-negative">{stock.netShares.toLocaleString("zh-TW")} 股</strong>
+                        <small>{formatEstimatedFlow(stock.estimatedNetAmount)}｜量比 {stock.netToVolumePct===null?"未配對":`${stock.netToVolumePct.toFixed(1)}%`}</small>
+                      </div>
+                    </div>
+                  ))}
+                  {!(strategyBrief?.topSells.length) ? <div className="muted">尚無個股排行資料。</div> : null}
+                </div>
+              </article>
+            </div>
+
+            <div className="strategy-detail-grid">
+              <article className="strategy-detail-card">
+                <h3>外資資金相對集中產業</h3>
+                <p className="muted">依同日收盤價乘外資淨買賣股數估算；須累積多日才能稱為產業輪動。</p>
+                {(strategyBrief?.topSectors ?? []).slice(0,5).map(sector=>(
+                  <div className="sector-row" key={sector.industry}>
+                    <strong>{sector.industry}</strong>
+                    <span>{formatEstimatedFlow(sector.estimatedNetAmount)}</span>
+                    <small>{sector.netBuyCount}/{sector.stockCount} 檔淨買超</small>
+                  </div>
+                ))}
+                {!(strategyBrief?.topSectors.length) ? <div className="muted">產業分類或價量資料尚未完成配對。</div> : null}
+              </article>
+              <article className="strategy-detail-card">
+                <h3>外資資金相對流出產業</h3>
+                <p className="muted">單日產業分布只能作為觀察起點，不足以證明資金已持續撤出。</p>
+                {(strategyBrief?.weakSectors ?? []).slice(0,5).map(sector=>(
+                  <div className="sector-row" key={sector.industry}>
+                    <strong>{sector.industry}</strong>
+                    <span>{formatEstimatedFlow(sector.estimatedNetAmount)}</span>
+                    <small>{sector.netSellCount}/{sector.stockCount} 檔淨賣超</small>
+                  </div>
+                ))}
+                {!(strategyBrief?.weakSectors.length) ? <div className="muted">產業分類或價量資料尚未完成配對。</div> : null}
+              </article>
+            </div>
+
+            <div className="strategy-disclaimer">
+              **解讀原則：** 公開資料只能推估可能策略，不能確認外資各機構的真實意圖。個股資金估算採淨買賣股數乘同日收盤價，不是實際成交金額；資料日期不一致時不配對。
+            </div>
           </section>
 
           <section className="section panel trend-panel">
