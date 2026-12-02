@@ -256,3 +256,16 @@ a{color:#9fc4ff;text-decoration:none}
 .strategy-market-sector-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
 .strategy-market-grid .strategy-detail-card,.strategy-market-sector-grid .strategy-detail-card{min-width:0}
 @media(max-width:850px){.market-stock-columns,.strategy-market-sector-grid{grid-template-columns:1fr}}
+
+
+.strategy-persistence-panel{margin-top:14px;padding:15px;background:#0d1b2d;border:1px solid #2b405b;border-radius:12px}
+.strategy-persistence-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:8px}
+.strategy-persistence-heading h3{font-size:14px;color:#e0eaf7;margin:0}
+.strategy-persistence-heading span{font-size:10px;color:var(--muted)}
+.strategy-persistence-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;margin-top:12px}
+.persistence-row{display:grid;grid-template-columns:1fr auto;align-items:baseline;gap:5px 10px;padding:9px 0;border-top:1px solid #26384f}
+.persistence-row strong{font-size:11px;color:#dce7f5}
+.persistence-row span{font-size:10px;color:#b9d2ed;text-align:right}
+.persistence-row small{grid-column:1/-1;color:#91a5bd;font-size:9px;line-height:1.6}
+@media(max-width:850px){.strategy-persistence-grid{grid-template-columns:1fr}}
+@media(max-width:560px){.strategy-persistence-panel{padding:12px}.strategy-persistence-heading{display:block}.strategy-persistence-heading span{display:block;margin-top:4px}.persistence-row{grid-template-columns:1fr}.persistence-row span{text-align:left}}
