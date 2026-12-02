@@ -18,6 +18,8 @@ let tpexDate = currentRocDate;
 let tpexQuoteDate = currentRocDate;
 let tpexLegacyShouldFail = false;
 let tpexOpenApiShouldFail = false;
+let tpexMissingQuoteCode = null;
+let tpexInvalidQuoteCode = null;
 
 function response(body) {
   return { ok: true, status: 200, json: async () => body };
@@ -117,18 +119,18 @@ async function mockFetch(input) {
       date: tpexQuoteDate,
       fields: ["代號","名稱","收盤","漲跌","開盤","最高","最低","成交股數","成交金額(元)","成交筆數"],
       data: [
-        ["6488","環球晶","500","5","495","510","490","10,000","5,000,000","100"],
-        ["5274","信驊","3,000","-30","3,030","3,100","2,950","5,000","15,000,000","50"],
-      ],
+        ["6488","環球晶",tpexInvalidQuoteCode==="6488"?"--":"500","5","495","510","490","10,000","5,000,000","100"],
+        ["5274","信驊",tpexInvalidQuoteCode==="5274"?"--":"3,000","-30","3,030","3,100","2,950","5,000","15,000,000","50"],
+      ].filter((row)=>row[0]!==tpexMissingQuoteCode),
     });
   }
 
   if (url.pathname.endsWith("/tpex_mainboard_daily_close_quotes")) {
     if (tpexOpenApiShouldFail) return failure(403);
     return response([
-      { " Date ": tpexQuoteDate, " SecuritiesCompanyCode ": "6488", CompanyName: "環球晶", " Close ": "500", Change: "5", " TradingShares ": "10,000" },
-      { Date: tpexQuoteDate, SecuritiesCompanyCode: "5274", CompanyName: "信驊", Close: "3,000", Change: "-30", TradingShares: "5,000" },
-    ]);
+      { " Date ": tpexQuoteDate, " SecuritiesCompanyCode ": "6488", CompanyName: "環球晶", " Close ": tpexInvalidQuoteCode==="6488"?"--":"500", Change: "5", " TradingShares ": "10,000" },
+      { Date: tpexQuoteDate, SecuritiesCompanyCode: "5274", CompanyName: "信驊", Close: tpexInvalidQuoteCode==="5274"?"--":"3,000", Change: "-30", TradingShares: "5,000" },
+    ].filter((row)=>String(row.SecuritiesCompanyCode ?? row[" SecuritiesCompanyCode "])!==tpexMissingQuoteCode));
   }
 
   if (url.hostname === "openapi.taifex.com.tw") {
@@ -194,8 +196,30 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(otc.quoteSourceAsOf, expectedDate);
   assert.equal(otc.quoteStatus, "matched");
   assert.equal(otc.pricedStockCount, 2);
+  assert.equal(otc.unmatchedStocks.length, 0);
   assert.match(otc.quoteDiagnostic, /官網指定日期資料/);
   assert.equal(listed.quoteStatus, "matched");
+
+  // A missing source row is itemized without discarding the foreign-flow record.
+  tpexMissingQuoteCode = "6488";
+  const missingQuoteSnapshot = await buildSnapshot();
+  const missingQuoteMarket = missingQuoteSnapshot.foreignMarketFlows.find((market) => market.market === "上櫃");
+  assert.equal(missingQuoteMarket.pricedStockCount, 1);
+  assert.equal(missingQuoteMarket.unmatchedStocks.length, 1);
+  assert.equal(missingQuoteMarket.unmatchedStocks[0].code, "6488");
+  assert.equal(missingQuoteMarket.unmatchedStocks[0].reasonCode, "source-row-missing");
+  assert.match(missingQuoteMarket.unmatchedStocks[0].reason, /未回傳此代號/);
+  assert.equal(missingQuoteMarket.quoteStatus, "partial-coverage");
+  tpexMissingQuoteCode = null;
+
+  // A code returned by the source with invalid quote fields gets a different reason.
+  tpexInvalidQuoteCode = "6488";
+  const invalidQuoteSnapshot = await buildSnapshot();
+  const invalidQuoteMarket = invalidQuoteSnapshot.foreignMarketFlows.find((market) => market.market === "上櫃");
+  assert.equal(invalidQuoteMarket.unmatchedStocks.length, 1);
+  assert.equal(invalidQuoteMarket.unmatchedStocks[0].reasonCode, "invalid-quote-data");
+  assert.match(invalidQuoteMarket.unmatchedStocks[0].reason, /欄位缺漏／無效/);
+  tpexInvalidQuoteCode = null;
   assert.equal(listed.topBuys.find((stock) => stock.code === "2330").industry, "半導體業");
   assert.equal(listed.topSells.find((stock) => stock.code === "2317").industry, "其他電子業");
   assert.equal(otc.topBuys.find((stock) => stock.code === "6488").estimatedNetAmount, 250000);
