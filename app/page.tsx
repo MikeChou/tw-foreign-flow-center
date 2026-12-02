@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, ExternalLink, RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
-import type { ForeignFlowBreadth, ForeignMarketFlowSnapshot, ForeignSectorFlow, ForeignStockFlow } from "@/lib/market";
+import type { ForeignFlowBreadth, ForeignMarketFlowSnapshot, ForeignSectorFlow, ForeignStockFlow, UnmatchedQuoteStock } from "@/lib/market";
 import { buildStrategyBrief } from "@/lib/strategy";
 import {
   analyzeCashFuturesAlignment,
@@ -45,6 +45,7 @@ type HistoryMarketFlow = {
   asOf:string|null;
   topBuys:HistoryRankedStock[];
   topSells:HistoryRankedStock[];
+  unmatchedStocks?:UnmatchedQuoteStock[];
 };
 
 type HistoryPayload = {
@@ -392,6 +393,10 @@ export default function Home() {
     }) : null,
     [data, history],
   );
+  const currentQuoteIssues = useMemo(
+    () => (data?.foreignMarketFlows ?? []).flatMap((market) => market.unmatchedStocks ?? []),
+    [data],
+  );
   const rollingResearch = useMemo(
     () => [20, 60].map((days) => ({
       days,
@@ -673,9 +678,35 @@ export default function Home() {
                   {!(strategyBrief?.persistence.recurringSells.length) ? <div className="muted">尚未有個股達到重複賣超上榜門檻。</div> : null}
                 </article>
               </div>
+              <div className="strategy-persistence-grid">
+                <article className="strategy-detail-card">
+                  <h3>今日未配對價量個股（逐檔診斷）</h3>
+                  <p className="muted">外資買賣超資料仍保留；未配對的股票不會被假設為零成交，也不會被估算資金金額。原因依官方行情來源實際回傳情況分類。</p>
+                  {currentQuoteIssues.map((issue) => (
+                    <div className="persistence-row" key={issue.market + "-" + issue.code}>
+                      <strong>{issue.market}｜{issue.code} {issue.name}</strong>
+                      <span>{issue.netShares > 0 ? "淨買超 " : issue.netShares < 0 ? "淨賣超 " : "持平 "}{Math.abs(issue.netShares).toLocaleString("zh-TW")} 股</span>
+                      <small>{issue.industry}｜{issue.reason}</small>
+                    </div>
+                  ))}
+                  {!currentQuoteIssues.length ? <div className="muted">本次最新資料日沒有未配對個股。</div> : null}
+                </article>
+                <article className="strategy-detail-card">
+                  <h3>未配對歷史追蹤（近 20 個市場資料日）</h3>
+                  <p className="muted">以市場、股票代號及官方資料日去重；同一天重複刷新不會增加發生天數。</p>
+                  {(strategyBrief?.persistence.quoteIssues ?? []).map((issue) => (
+                    <div className="persistence-row" key={issue.market + "-" + issue.code}>
+                      <strong>{issue.market}｜{issue.code} {issue.name}</strong>
+                      <span>{issue.currentlyUnmatched ? "目前仍未配對" : "後續資料日已恢復配對"}｜{issue.occurrenceDays}/{issue.observedDays} 日發生</span>
+                      <small>首次 {issue.firstSeenDate}｜最近 {issue.lastSeenDate}｜{issue.reason}</small>
+                    </div>
+                  ))}
+                  {!(strategyBrief?.persistence.quoteIssues.length) ? <div className="muted">目前尚無歷史未配對紀錄。</div> : null}
+                </article>
+              </div>
               <div className="analytics-note">
                 <strong>樣本限制</strong>
-                <span>目前歷史資料只從這個策略版本正式部署並每日存檔後開始完整累積。前 3 個交易日只顯示單日資料，不會把單日排名說成連續布局；個股上榜次數只計算前 100 名快照。</span>
+                <span>目前歷史資料只從此策略版本正式部署並每日存檔後開始完整累積。產業持續性與未配對問題追蹤皆按不同官方資料日計算；個股反覆上榜只計算前 100 名快照。</span>
               </div>
             </div>
 
