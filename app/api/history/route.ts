@@ -59,6 +59,15 @@ export async function GET() {
             industry: stock.industry,
             netShares: stock.netShares,
           })),
+          unmatchedStocks: (market.unmatchedStocks ?? []).map((issue: any) => ({
+            market: issue.market,
+            code: issue.code,
+            name: issue.name,
+            industry: issue.industry,
+            netShares: issue.netShares,
+            reasonCode: issue.reasonCode,
+            reason: issue.reason,
+          })),
         }))
       : undefined;
 
