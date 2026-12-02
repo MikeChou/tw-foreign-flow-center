@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { buildSnapshot, hasCurrentSnapshotSchema } from "@/lib/market";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function GET() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
