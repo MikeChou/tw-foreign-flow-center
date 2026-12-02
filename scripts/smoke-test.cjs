@@ -16,6 +16,8 @@ const currentRocDate = `${String(Number(currentDate.slice(0, 4)) - 1911).padStar
 let taifexDate = currentDate;
 let tpexDate = currentRocDate;
 let tpexQuoteDate = currentRocDate;
+let tpexInstitutionalTimeoutsRemaining = 0;
+let tpexInstitutionalRequestCount = 0;
 let tpexLegacyShouldFail = false;
 let tpexOpenApiShouldFail = false;
 let tpexMissingQuoteCode = null;
@@ -83,6 +85,11 @@ async function mockFetch(input) {
   }
 
   if (url.pathname.endsWith("/tpex_3insti_daily_trading")) {
+    tpexInstitutionalRequestCount++;
+    if (tpexInstitutionalTimeoutsRemaining > 0) {
+      tpexInstitutionalTimeoutsRemaining--;
+      throw new Error("The operation was aborted due to timeout");
+    }
     return response([
       {
         Date: tpexDate,
@@ -183,6 +190,23 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(matching.combinedForeignCashNetShares.value, 1000);
   assert.equal(matching.combinedForeignCashNetShares.asOf, expectedDate);
   assert.equal(matching.foreignMarketFlows.length, 2);
+
+  // A single transient TPEx timeout is retried and the second request can recover the market.
+  const requestsBeforeRetry = tpexInstitutionalRequestCount;
+  tpexInstitutionalTimeoutsRemaining = 1;
+  const recoveredOtc = await buildSnapshot();
+  assert.equal(tpexInstitutionalRequestCount - requestsBeforeRetry, 2);
+  assert.equal(recoveredOtc.otcForeignCashNetShares.value, 200);
+  assert.equal(recoveredOtc.foreignMarketFlows.find((market) => market.market === "上櫃").stockCount, 2);
+
+  // Repeated timeouts are bounded and reported explicitly rather than silently becoming a zero-share market.
+  const requestsBeforeFailure = tpexInstitutionalRequestCount;
+  tpexInstitutionalTimeoutsRemaining = 2;
+  const failedOtc = await buildSnapshot();
+  assert.equal(tpexInstitutionalRequestCount - requestsBeforeFailure, 2);
+  assert.equal(failedOtc.otcForeignCashNetShares.value, null);
+  assert.match(failedOtc.otcForeignCashNetShares.note, /第 2 次擷取失敗/);
+  tpexInstitutionalTimeoutsRemaining = 0;
 
   const listed = matching.foreignMarketFlows.find((market) => market.market === "上市");
   const otc = matching.foreignMarketFlows.find((market) => market.market === "上櫃");
