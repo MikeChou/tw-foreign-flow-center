@@ -1,7 +1,7 @@
 export type Signal = "bullish" | "neutral" | "bearish" | "unavailable";
 
 // Increment when a data-shape or interpretation change makes older stored snapshots unsafe to reuse.
-export const SNAPSHOT_SCHEMA_VERSION = 4 as const;
+export const SNAPSHOT_SCHEMA_VERSION = 5 as const;
 export type Metric = {
   value: number | null;
   unit: string;
@@ -11,6 +11,7 @@ export type Metric = {
   signal: Signal;
 };
 export type MarketName = "上市" | "上櫃";
+export type MarketDataStatus = "available" | "unavailable" | "empty";
 export type QuoteIssueReason =
   | "source-unavailable"
   | "date-mismatch"
@@ -68,6 +69,7 @@ export type ForeignMarketBreadth = {
   pricedStockCount: number;
   industryClassifiedCount: number;
   priceAsOf: string | null;
+  flowStatus?: MarketDataStatus;
   quoteSourceAsOf?: string | null;
   quoteStatus?: "matched" | "date-mismatch" | "unavailable" | "no-valid-price-rows" | "partial-coverage";
   quoteDiagnostic?: string | null;
@@ -618,6 +620,11 @@ function buildMarketFlowSnapshot(
   const netFlatStocks=enriched.length-netBuyStocks-netSellStocks;
   const pricedCount=enriched.filter(row=>row.closePrice!==null).length;
   const industryClassifiedCount=enriched.filter(row=>row.industry!=="未分類").length;
+  const flowStatus:MarketDataStatus = !date
+    ? "unavailable"
+    : stocks.length === 0
+      ? "empty"
+      : "available";
   const quoteStatus:ForeignMarketBreadth["quoteStatus"] =
     !prices.asOf ? "unavailable"
       : prices.asOf !== date ? "date-mismatch"
@@ -696,6 +703,7 @@ function buildMarketFlowSnapshot(
   return {
     market,
     asOf:date,
+    flowStatus,
     stockCount:enriched.length,
     netShares:enriched.reduce((sum,row)=>sum+row.netShares,0),
     netBuyStocks,
@@ -753,8 +761,8 @@ async function enrichForeignMarkets(
       combinedBreadth:{
         asOf:null,stockCount:0,netShares:0,netBuyStocks:0,netSellStocks:0,netFlatStocks:0,
         netBuyRatio:null,netSellRatio:null,pricedStockCount:0,industryClassifiedCount:0,
-        priceAsOf:null,markets:markets.map(({market,asOf,stockCount,netShares,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf})=>({
-          market,asOf,stockCount,netShares,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf
+        priceAsOf:null,markets:markets.map(({market,asOf,flowStatus,stockCount,netShares,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf})=>({
+          market,asOf,flowStatus,stockCount,netShares,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf
         })),
       },
       combinedBuys:[],
@@ -824,8 +832,8 @@ async function enrichForeignMarkets(
       pricedStockCount:pricedCount,
       industryClassifiedCount:listed.industryClassifiedCount+otc.industryClassifiedCount,
       priceAsOf:listed.priceAsOf===listedDate && otc.priceAsOf===otcDate?listedDate:null,
-      markets:markets.map(({market,asOf,stockCount,netShares,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf})=>({
-        market,asOf,stockCount,netShares,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf
+      markets:markets.map(({market,asOf,flowStatus,stockCount,netShares,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf})=>({
+        market,asOf,flowStatus,stockCount,netShares,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf
       })),
     },
     combinedBuys:allBuys,
