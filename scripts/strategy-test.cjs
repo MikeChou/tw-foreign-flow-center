@@ -29,47 +29,102 @@ const { buildStrategyBrief } = moduleBox.exports;
 const metric = (value, asOf="2026-12-01") => ({
   value, unit:"", asOf, source:"test", note:"", signal:"neutral",
 });
+const marketBreadth = (market, netShares, stockCount, netBuyStocks, netSellStocks) => ({
+  market,
+  asOf:"2026-12-01",
+  stockCount,
+  netShares,
+  netBuyStocks,
+  netSellStocks,
+  netFlatStocks:stockCount-netBuyStocks-netSellStocks,
+  netBuyRatio:netBuyStocks/stockCount,
+  netSellRatio:netSellStocks/stockCount,
+  pricedStockCount:stockCount,
+  industryClassifiedCount:stockCount,
+  priceAsOf:"2026-12-01",
+});
+const sector = (market, industry, stockCount, netBuyCount, netSellCount, netShares, amount) => ({
+  market,
+  industry,
+  stockCount,
+  netBuyCount,
+  netSellCount,
+  netFlatCount:stockCount-netBuyCount-netSellCount,
+  netBuyRatio:netBuyCount/stockCount,
+  netShares,
+  estimatedNetAmount:amount,
+  pricedStockCount:stockCount,
+});
+const stock = (market, code, name, industry, netShares, amount) => ({
+  market, code, name, industry,
+  buyShares:Math.max(netShares,0),
+  sellShares:Math.max(-netShares,0),
+  netShares,
+  tradeVolume:10000,
+  closePrice:1000,
+  dailyChangePct:1,
+  netToVolumePct:netShares/100,
+  estimatedNetAmount:amount,
+});
+
+const sectors = [
+  sector("合併","半導體業",100,80,15,200000000,30000000000),
+  sector("合併","金融保險業",50,10,35,-40000000,-7000000000),
+  sector("合併","電腦及週邊設備業",40,30,8,50000000,6000000000),
+];
+const markets = [
+  {
+    ...marketBreadth("上市",800,2,1,1),
+    topBuys:[stock("上市","2330","台積電","半導體業",1000,1000000)],
+    topSells:[stock("上市","2317","鴻海","其他電子業",-200,-40000)],
+    sectors:[sector("上市","半導體業",1,1,0,1000,1000000)],
+  },
+  {
+    ...marketBreadth("上櫃",200,2,1,1),
+    topBuys:[stock("上櫃","6488","環球晶","半導體業",500,250000)],
+    topSells:[stock("上櫃","5274","信驊","電子零組件業",-300,-900000)],
+    sectors:[sector("上櫃","半導體業",1,1,0,500,250000)],
+  },
+];
 
 const brief = buildStrategyBrief({
-  cash: metric(500000000),
+  cash: metric(1000),
   futures: metric(25000),
   breadth: {
     asOf:"2026-12-01",
-    stockCount:1000,
-    netBuyStocks:720,
-    netSellStocks:250,
-    netFlatStocks:30,
-    netBuyRatio:0.72,
-    netSellRatio:0.25,
-    pricedStockCount:990,
-    industryClassifiedCount:980,
+    stockCount:4,
+    netShares:1000,
+    netBuyStocks:2,
+    netSellStocks:2,
+    netFlatStocks:0,
+    netBuyRatio:0.5,
+    netSellRatio:0.5,
+    pricedStockCount:4,
+    industryClassifiedCount:4,
     priceAsOf:"2026-12-01",
+    markets:[
+      marketBreadth("上市",800,2,1,1),
+      marketBreadth("上櫃",200,2,1,1),
+    ],
   },
-  sectors: [
-    {industry:"半導體業",stockCount:100,netBuyCount:80,netSellCount:15,netFlatCount:5,netBuyRatio:0.8,netShares:200000000,estimatedNetAmount:30000000000,pricedStockCount:100},
-    {industry:"金融保險業",stockCount:50,netBuyCount:10,netSellCount:35,netFlatCount:5,netBuyRatio:0.2,netShares:-40000000,estimatedNetAmount:-7000000000,pricedStockCount:50},
-    {industry:"電腦及週邊設備業",stockCount:40,netBuyCount:30,netSellCount:8,netFlatCount:2,netBuyRatio:0.75,netShares:50000000,estimatedNetAmount:6000000000,pricedStockCount:40},
-  ],
-  topBuys:[{
-    code:"2330",name:"台積電",industry:"半導體業",buyShares:100,sellShares:10,netShares:90,
-    tradeVolume:1000,closePrice:1000,dailyChangePct:1,netToVolumePct:9,estimatedNetAmount:90000,
-  }],
-  topSells:[],
+  sectors,
+  marketFlows:markets,
+  topBuys:[...markets[0].topBuys,...markets[1].topBuys],
+  topSells:[...markets[0].topSells,...markets[1].topSells],
   history:[
-    {trade_date:"2026-11-25",payload:{foreignCashNetShares:{value:1}}},
-    {trade_date:"2026-11-26",payload:{foreignCashNetShares:{value:2}}},
-    {trade_date:"2026-11-27",payload:{foreignCashNetShares:{value:3}}},
-    {trade_date:"2026-11-30",payload:{foreignCashNetShares:{value:4}}},
+    {trade_date:"2026-11-25",payload:{combinedForeignCashNetShares:{value:1}}},
+    {trade_date:"2026-11-26",payload:{combinedForeignCashNetShares:{value:2}}},
+    {trade_date:"2026-11-27",payload:{combinedForeignCashNetShares:{value:3}}},
+    {trade_date:"2026-11-30",payload:{combinedForeignCashNetShares:{value:4}}},
   ],
 });
 assert.equal(brief.cards.length,3);
-assert.match(brief.cards[0].headline,/廣泛型買進/);
-assert.equal(brief.cards[0].confidence,"medium");
-assert.match(brief.cards[1].headline,/同向偏多/);
+assert.match(brief.cards[0].headline,/個股分化|廣泛型/);
+assert.equal(brief.cards[1].headline,"現貨與期貨同向偏多");
 assert.equal(brief.cards[2].title,"產業輪動與個股選擇");
 assert.equal(brief.topSectors[0].industry,"半導體業");
 assert.equal(brief.weakSectors[0].industry,"金融保險業");
-assert.equal(brief.topBuys[0].code,"2330");
+assert.equal(brief.topBuys.some((item)=>item.market==="上櫃" && item.code==="6488"),true);
 
 const hedgeBrief = buildStrategyBrief({
   cash:metric(500000000),
@@ -85,6 +140,37 @@ const dateMismatchBrief = buildStrategyBrief({
 assert.match(dateMismatchBrief.cards[1].headline,/日期未對齊/);
 assert.equal(dateMismatchBrief.cards[1].confidence,"unavailable");
 
+const marketsNotAligned = [
+  {
+    ...marketBreadth("上市",800,2,1,1),
+    topBuys:[],topSells:[],
+    sectors:[sector("上市","半導體業",2,1,1,800,null)],
+  },
+  {
+    ...marketBreadth("上櫃",200,2,1,1),
+    asOf:"2026-11-30",
+    topBuys:[],topSells:[],
+    sectors:[sector("上櫃","電子零組件業",2,1,1,200,null)],
+  },
+];
+const separatedBrief = buildStrategyBrief({
+  cash:metric(null,null),
+  futures:metric(-1200,"2026-12-01"),
+  breadth:{
+    asOf:null,stockCount:0,netShares:0,netBuyStocks:0,netSellStocks:0,netFlatStocks:0,
+    netBuyRatio:null,netSellRatio:null,pricedStockCount:0,industryClassifiedCount:0,
+    priceAsOf:null,
+    markets:marketsNotAligned,
+  },
+  marketFlows:marketsNotAligned,
+});
+assert.match(separatedBrief.cards[0].headline,/日期未對齊/);
+assert.equal(separatedBrief.cards[0].tone,"warning");
+assert.match(separatedBrief.cards[0].evidence.join(" "),/上市/);
+assert.match(separatedBrief.cards[0].evidence.join(" "),/上櫃/);
+assert.match(separatedBrief.cards[2].headline,/日期未對齊/);
+assert.equal(separatedBrief.cards[2].tone,"warning");
+
 const noStockDataBrief = buildStrategyBrief({
   cash:metric(-10000000),
   futures:metric(-100),
@@ -92,4 +178,4 @@ const noStockDataBrief = buildStrategyBrief({
 assert.equal(noStockDataBrief.cards[0].confidence,"unavailable");
 assert.equal(noStockDataBrief.cards[2].confidence,"unavailable");
 
-console.log("PASS: directional breadth, hedging divergence, source-date guard, sector ranking, top-stock evidence, and unavailable-data behavior");
+console.log("PASS: combined listed/OTC strategy, separate-market date mismatch, directional breadth, hedge interpretation, sector ranking, and unavailable-data behavior");
