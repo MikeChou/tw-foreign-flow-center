@@ -154,7 +154,7 @@ assert.equal(directionsWithUnavailable.bearish, 4);
 
 const window20 = summarizeMetricTrend(datedHistory, "foreignCashNetShares", 20);
 assert.equal(window20.required, 20);
-assert.equal(window20.count, 19); // One missing source value is not imputed.
+assert.equal(window20.count, 20); // The window contains 20 valid observations; missing values are skipped.
 const window60 = summarizeMetricTrend(datedHistory, "foreignCashNetShares", 60);
 assert.equal(window60.required, 60);
 assert.equal(window60.count, 24);
