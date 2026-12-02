@@ -625,11 +625,11 @@ function buildPersistenceResearch(input:{
       reasonCode:item.reasonCode,
       reason:item.reason,
       currentlyUnmatched,
-      resolutionStatus:currentlyUnmatched
+      resolutionStatus:(currentlyUnmatched
         ? "still-unmatched"
         : confirmedRecovered
           ? "recovered"
-          : "not-observed",
+          : "not-observed") as QuoteIssueHistory["resolutionStatus"],
     };
   }).sort((a,b)=>
     Number(b.currentlyUnmatched)-Number(a.currentlyUnmatched)
