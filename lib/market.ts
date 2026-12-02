@@ -50,6 +50,8 @@ export type ForeignMarketBreadth = {
   pricedStockCount: number;
   industryClassifiedCount: number;
   priceAsOf: string | null;
+  quoteSourceAsOf: string | null;
+  quoteStatus: "matched" | "date-mismatch" | "unavailable" | "no-valid-price-rows" | "partial-coverage";
 };
 
 export type ForeignMarketFlowSnapshot = ForeignMarketBreadth & {
@@ -165,6 +167,18 @@ const INDUSTRY_ALIASES: Record<string,string> = {
 function canonicalIndustry(value:string) {
   return INDUSTRY_ALIASES[value] ?? value;
 }
+
+const LISTED_INDUSTRY_NAMES: Record<string,string> = {
+  "01":"水泥工業","02":"食品工業","03":"塑膠工業","04":"紡織纖維",
+  "05":"電機機械","06":"電器電纜","08":"玻璃陶瓷","09":"造紙工業",
+  "10":"鋼鐵工業","11":"橡膠工業","12":"汽車工業","14":"建材營造",
+  "15":"航運業","16":"觀光餐旅","17":"金融業","18":"貿易百貨",
+  "19":"綜合","20":"其他","21":"化學工業","22":"生技醫療業",
+  "23":"油電燃氣業","24":"半導體業","25":"電腦及週邊設備業",
+  "26":"光電業","27":"通信網路業","28":"電子零組件業","29":"電子通路業",
+  "30":"資訊服務業","31":"其他電子業","32":"文化創意業","33":"農業科技業",
+  "35":"綠能環保","36":"數位雲端","37":"運動休閒","38":"居家生活"
+};
 
 const TPEX_INDUSTRY_NAMES: Record<string, string> = {
   "02":"食品工業","03":"塑膠工業","04":"紡織纖維","05":"電機機械",
@@ -288,7 +302,7 @@ async function getStockIndustryMap(market:MarketName): Promise<Map<string,string
       : String(row["SecuritiesIndustryCode"] ?? "").trim();
     const industryCode = rawIndustry.match(/^\\d{2}/)?.[0] ?? rawIndustry;
     const industry = market === "上市"
-      ? canonicalIndustry(rawIndustry)
+      ? canonicalIndustry(LISTED_INDUSTRY_NAMES[industryCode] ?? rawIndustry)
       : canonicalIndustry(TPEX_INDUSTRY_NAMES[industryCode] ?? "");
     if (code && industry && industryCode !== "80" && industry !== "管理股票") map.set(code,industry);
   }
@@ -302,15 +316,18 @@ async function getLatestOtcMarketRows(expectedDate:string): Promise<{
   try {
     const raw = await getJson(TPEX_QUOTES);
     if (!Array.isArray(raw)) throw new Error("上櫃個股日成交資料格式不符");
-    const asOf = normalizeDate(raw.find((row:any)=>row?.Date)?.Date);
+    const firstDateRow = raw.find((row:any)=>objectValue(row,["Date","日期"]) !== undefined);
+    const asOf = normalizeDate(firstDateRow ? objectValue(firstDateRow,["Date","日期"]) : null);
     const rows = new Map<string,{volume:number;close:number;changePct:number|null}>();
     if (!asOf || asOf !== expectedDate) return {asOf,rows};
     for (const row of raw) {
-      const code = String(row.SecuritiesCompanyCode ?? "").trim();
+      // Normalize keys because some TPEx OpenAPI endpoints have whitespace
+      // variations in field names; also tolerate documented Chinese aliases.
+      const code = String(objectValue(row,["SecuritiesCompanyCode","證券代號","Code"]) ?? "").trim();
       if (!isStockCode(code)) continue;
-      const volume = n(row.TradingShares);
-      const close = n(row.Close);
-      const change = n(row.Change);
+      const volume = n(objectValue(row,["TradingShares","成交股數","成交股數(股)","TotalTradeShares"]));
+      const close = n(objectValue(row,["Close","ClosingPrice","收盤價","收盤"]));
+      const change = n(objectValue(row,["Change","漲跌價差","漲跌"]));
       const previousClose = close !== null && change !== null ? close - change : null;
       const changePct = previousClose !== null && previousClose > 0 && change !== null
         ? (change / previousClose) * 100
@@ -376,6 +393,12 @@ function buildMarketFlowSnapshot(
   const netFlatStocks=enriched.length-netBuyStocks-netSellStocks;
   const pricedCount=enriched.filter(row=>row.closePrice!==null).length;
   const industryClassifiedCount=enriched.filter(row=>row.industry!=="未分類").length;
+  const quoteStatus:ForeignMarketBreadth["quoteStatus"] =
+    !prices.asOf ? "unavailable"
+      : prices.asOf !== date ? "date-mismatch"
+      : pricedCount === 0 ? "no-valid-price-rows"
+      : pricedCount / enriched.length < 0.8 ? "partial-coverage"
+      : "matched";
 
   const bySector=new Map<string,ForeignStockFlow[]>();
   for(const stock of enriched){
@@ -424,7 +447,9 @@ function buildMarketFlowSnapshot(
     netSellRatio:enriched.length?netSellStocks/enriched.length:null,
     pricedStockCount:pricedCount,
     industryClassifiedCount,
-    priceAsOf:prices.asOf===date && enriched.length>0 && pricedCount/enriched.length>=0.8 ? prices.asOf : null,
+    priceAsOf:quoteStatus==="matched" ? prices.asOf : null,
+    quoteSourceAsOf:prices.asOf,
+    quoteStatus,
     topBuys,
     topSells,
     sectors,
