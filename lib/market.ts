@@ -41,6 +41,7 @@ export type ForeignMarketBreadth = {
   market: MarketName;
   asOf: string | null;
   stockCount: number;
+  netShares: number;
   netBuyStocks: number;
   netSellStocks: number;
   netFlatStocks: number;
@@ -404,6 +405,7 @@ function buildMarketFlowSnapshot(
     market,
     asOf:date,
     stockCount:enriched.length,
+    netShares:enriched.reduce((sum,row)=>sum+row.netShares,0),
     netBuyStocks,
     netSellStocks,
     netFlatStocks,
@@ -452,7 +454,7 @@ async function enrichForeignMarkets(
       markets,
       combinedDate:null,
       combinedBreadth:{
-        asOf:null,stockCount:0,netBuyStocks:0,netSellStocks:0,netFlatStocks:0,
+        asOf:null,stockCount:0,netShares:0,netBuyStocks:0,netSellStocks:0,netFlatStocks:0,
         netBuyRatio:null,netSellRatio:null,pricedStockCount:0,industryClassifiedCount:0,
         priceAsOf:null,markets:markets.map(({market,asOf,stockCount,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf})=>({
           market,asOf,stockCount,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf
@@ -464,20 +466,11 @@ async function enrichForeignMarkets(
     };
   }
 
-  const allStocks=[...listed.topBuys,...listed.topSells,...otc.topBuys,...otc.topSells];
   const totalCount=listed.stockCount+otc.stockCount;
   const buyCount=listed.netBuyStocks+otc.netBuyStocks;
   const sellCount=listed.netSellStocks+otc.netSellStocks;
   const flatCount=listed.netFlatStocks+otc.netFlatStocks;
   const pricedCount=listed.pricedStockCount+otc.pricedStockCount;
-  const combinedSectorsMap=new Map<string,ForeignStockFlow[]>();
-  // The sector summaries are merged by normalized official industry label, not by market.
-  for(const stock of allStocks){
-    if(stock.industry==="未分類") continue;
-    const group=combinedSectorsMap.get(stock.industry) ?? [];
-    group.push(stock);
-    combinedSectorsMap.set(stock.industry,group);
-  }
   // Combine full-market sector counts from per-market summaries, rather than the top-100 lists.
   const sectorMap=new Map<string,ForeignSectorFlow[]>();
   for(const sector of [...listed.sectors,...otc.sectors]){
@@ -521,6 +514,7 @@ async function enrichForeignMarkets(
     combinedBreadth:{
       asOf:listedDate,
       stockCount:totalCount,
+      netShares:listed.netShares+otc.netShares,
       netBuyStocks:buyCount,
       netSellStocks:sellCount,
       netFlatStocks:flatCount,
@@ -529,8 +523,8 @@ async function enrichForeignMarkets(
       pricedStockCount:pricedCount,
       industryClassifiedCount:listed.industryClassifiedCount+otc.industryClassifiedCount,
       priceAsOf:listed.priceAsOf===listedDate && otc.priceAsOf===otcDate?listedDate:null,
-      markets:markets.map(({market,asOf,stockCount,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf})=>({
-        market,asOf,stockCount,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf
+      markets:markets.map(({market,asOf,stockCount,netShares,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf})=>({
+        market,asOf,stockCount,netShares,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf
       })),
     },
     combinedBuys:allBuys,
