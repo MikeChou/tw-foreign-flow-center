@@ -158,6 +158,7 @@ const sandbox = {
   require,
   fetch: mockFetch,
   AbortSignal,
+  setTimeout,
   URL,
   Date,
   Intl,
