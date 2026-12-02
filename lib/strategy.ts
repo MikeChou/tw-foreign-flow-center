@@ -154,7 +154,11 @@ function directionalCard(
   if (value === null || !breadth || breadth.stockCount === 0 || breadth.netBuyRatio === null || breadth.netSellRatio === null) {
     const marketEvidence = breadth?.markets?.length
       ? breadth.markets.map((market) =>
-          `${market.market}（${market.asOf ?? "日期未取得"}）：${market.stockCount} 檔，淨買超 ${market.netBuyStocks} 檔、淨賣超 ${market.netSellStocks} 檔，淨買賣超 ${market.netShares.toLocaleString("zh-TW")} 股。`
+          market.flowStatus === "unavailable"
+            ? `${market.market}：官方外資資料來源未取得；無法計算此市場的個股檔數與買賣廣度。`
+            : market.flowStatus === "empty"
+              ? `${market.market}（${market.asOf ?? "日期未取得"}）：來源已有回應，但沒有有效普通股資料。`
+              : `${market.market}（${market.asOf ?? "日期未取得"}）：${market.stockCount} 檔，淨買超 ${market.netBuyStocks} 檔、淨賣超 ${market.netSellStocks} 檔，淨買賣超 ${market.netShares.toLocaleString("zh-TW")} 股。`
         )
       : ["尚未取得上市或上櫃完整個股買賣超資料。"];
     return {
@@ -301,10 +305,12 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
       const leaders = market.sectors.slice(0, 3).map((sector) =>
         `${sector.industry}：${sector.netBuyCount}/${sector.stockCount} 檔淨買超；${sector.netShares.toLocaleString("zh-TW")} 股。`
       );
-      return [
-        `${market.market}（資料日 ${market.asOf ?? "未取得"}）：${market.stockCount} 檔有效個股，已分類 ${market.industryClassifiedCount} 檔。`,
-        ...leaders,
-      ];
+      const marketSummary = market.flowStatus === "unavailable"
+        ? `${market.market}：官方外資資料來源未取得，暫不計算個股或產業排名。`
+        : market.flowStatus === "empty"
+          ? `${market.market}（資料日 ${market.asOf ?? "未取得"}）：來源有回應，但沒有有效普通股資料。`
+          : `${market.market}（資料日 ${market.asOf ?? "未取得"}）：${market.stockCount} 檔有效個股，已分類 ${market.industryClassifiedCount} 檔。`;
+      return [marketSummary, ...(market.flowStatus === "available" ? leaders : [])];
     });
     return {
       card: {
