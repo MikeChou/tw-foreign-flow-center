@@ -277,10 +277,11 @@ async function getStockIndustryMap(market:MarketName): Promise<Map<string,string
     const rawIndustry = market === "上市"
       ? String(row["產業別"] ?? "").trim()
       : String(row["SecuritiesIndustryCode"] ?? "").trim();
+    const industryCode = rawIndustry.match(/^\\d{2}/)?.[0] ?? rawIndustry;
     const industry = market === "上市"
       ? rawIndustry
-      : (TPEX_INDUSTRY_NAMES[rawIndustry] ?? (rawIndustry ? `上櫃產業代碼 ${rawIndustry}` : ""));
-    if (code && industry && industry !== "管理股票") map.set(code,industry);
+      : (TPEX_INDUSTRY_NAMES[industryCode] ?? (industryCode ? `上櫃產業代碼 ${industryCode}` : ""));
+    if (code && industry && industryCode !== "80" && industry !== "管理股票") map.set(code,industry);
   }
   return map;
 }
