@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { buildSnapshot, shouldPreserveExistingSnapshot } from "@/lib/market";
+import { buildSnapshot, isSnapshotReadyForDailyArchive, shouldPreserveExistingSnapshot } from "@/lib/market";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -26,17 +26,26 @@ export async function GET(req: NextRequest) {
     console.info("[cron] Building daily market snapshot.");
     const snap = await buildSnapshot();
 
-    if (!snap.tradeDate || snap.overall === "unavailable") {
-      console.warn("[cron] Snapshot not stored because required data is unavailable or dates do not match.", {
+    if (!isSnapshotReadyForDailyArchive(snap)) {
+      const marketStatus = snap.foreignMarketFlows.map((market) => ({
+        market: market.market, status: market.flowStatus, asOf: market.asOf, stockCount: market.stockCount,
+      }));
+      console.warn("[cron] Snapshot not stored because same-day market inputs are incomplete.", {
         tradeDate: snap.tradeDate,
-        cashDate: snap.foreignCashNetShares.asOf,
+        listedDate: snap.foreignCashNetShares.asOf,
+        otcDate: snap.otcForeignCashNetShares.asOf,
         futuresDate: snap.futuresNetOi.asOf,
-        overall: snap.overall,
-        reasons: snap.reasons,
-        cautions: snap.cautions,
+        combinedDate: snap.foreignFlowBreadth.asOf,
+        marketStatus,
       });
       return NextResponse.json(
-        { error: "關鍵資料不足或無法確認交易日，未寫入。", snapshot: snap },
+        {
+          error: "上市、上櫃與期貨關鍵資料未全部取得同一交易日；本次不寫入歷史資料，避免污染策略序列。",
+          tradeDate: snap.tradeDate, marketStatus,
+          listedDate: snap.foreignCashNetShares.asOf,
+          otcDate: snap.otcForeignCashNetShares.asOf,
+          futuresDate: snap.futuresNetOi.asOf,
+        },
         { status: 502 }
       );
     }
@@ -49,13 +58,17 @@ export async function GET(req: NextRequest) {
       .maybeSingle();
 
     if (existingReadError) {
-      // A failed read must not block a new save, but it is important to leave
-      // an operational trace because same-day quality protection was unavailable.
-      console.warn("[cron] Existing same-day snapshot could not be checked before upsert.", {
+      // Without the previous row, we cannot guarantee that a retry won't
+      // overwrite a more complete same-day snapshot. Fail safely.
+      console.error("[cron] Existing same-day snapshot could not be checked; skipping write to protect stored data.", {
         message: existingReadError.message,
         code: existingReadError.code,
         tradeDate: snap.tradeDate,
       });
+      return NextResponse.json(
+        { error: "無法檢查同日舊快照，為避免覆蓋較完整資料，本次未寫入。" },
+        { status: 503 }
+      );
     } else if (existingRow?.payload && shouldPreserveExistingSnapshot(existingRow.payload, snap)) {
       console.warn("[cron] Keeping the more complete same-day snapshot; the new fetch was degraded.", {
         tradeDate: snap.tradeDate,

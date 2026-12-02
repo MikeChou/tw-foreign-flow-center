@@ -1,7 +1,7 @@
 export type Signal = "bullish" | "neutral" | "bearish" | "unavailable";
 
 // Increment when a data-shape or interpretation change makes older stored snapshots unsafe to reuse.
-export const SNAPSHOT_SCHEMA_VERSION = 5 as const;
+export const SNAPSHOT_SCHEMA_VERSION = 6 as const;
 export type Metric = {
   value: number | null;
   unit: string;
@@ -166,6 +166,30 @@ export function shouldPreserveExistingSnapshot(existing: unknown, incoming: Snap
     && incoming.foreignFlowBreadth.asOf === previous.foreignFlowBreadth.asOf) return true;
 
   return false;
+}
+
+/** Reject incomplete or date-misaligned snapshots before they enter strategy history. */
+export function isSnapshotReadyForDailyArchive(snapshot: Snapshot): boolean {
+  const date = snapshot.tradeDate;
+  if (!date || snapshot.overall === "unavailable") return false;
+  if (
+    snapshot.foreignCashNetShares.value === null ||
+    snapshot.foreignCashNetShares.asOf !== date ||
+    snapshot.otcForeignCashNetShares.value === null ||
+    snapshot.otcForeignCashNetShares.asOf !== date ||
+    snapshot.futuresNetOi.value === null ||
+    snapshot.futuresNetOi.asOf !== date ||
+    snapshot.combinedForeignCashNetShares.value === null ||
+    snapshot.combinedForeignCashNetShares.asOf !== date ||
+    snapshot.foreignFlowBreadth.asOf !== date ||
+    snapshot.foreignFlowBreadth.stockCount <= 0
+  ) return false;
+  const markets = snapshot.foreignMarketFlows;
+  if (!Array.isArray(markets) || markets.length !== 2) return false;
+  return (["上市", "上櫃"] as const).every((marketName) => {
+    const market = markets.find((item) => item.market === marketName);
+    return Boolean(market && market.flowStatus === "available" && market.asOf === date && market.stockCount > 0);
+  });
 }
 
 const TWSE_T86 = "https://www.twse.com.tw/rwd/zh/fund/T86";
@@ -459,7 +483,7 @@ type OtcQuoteRows = {
   asOf:string|null;
   rows:Map<string,{volume:number;close:number;changePct:number|null}>;
   sourceCodes:Set<string>;
-  invalidCodes:Set<string>;
+  invalidFields:Map<string,string[]>;
   diagnostic:string|null;
 };
 
@@ -472,7 +496,7 @@ function parseOtcOpenApiQuotes(raw:any, expectedDate:string):OtcQuoteRows {
 
   const rows = new Map<string,{volume:number;close:number;changePct:number|null}>();
   const sourceCodes = new Set<string>();
-  const invalidCodes = new Set<string>();
+  const invalidFields = new Map<string,string[]>();
   for (const row of raw) {
     const code = String(objectValue(row,["SecuritiesCompanyCode","證券代號","Code"]) ?? "").trim();
     if (!isStockCode(code)) continue;
@@ -485,10 +509,13 @@ function parseOtcOpenApiQuotes(raw:any, expectedDate:string):OtcQuoteRows {
       ? (change / previousClose) * 100
       : null;
     if (volume !== null && close !== null) rows.set(code,{volume,close,changePct});
-    else invalidCodes.add(code);
+    else invalidFields.set(code, [
+      ...(close === null ? ["收盤價"] : []),
+      ...(volume === null ? ["成交股數"] : []),
+    ]);
   }
   if (rows.size===0) throw new Error("OpenAPI 行情已回應，但沒有成功解析普通股價量欄位");
-  return {asOf,rows,sourceCodes,invalidCodes,diagnostic:null};
+  return {asOf,rows,sourceCodes,invalidFields,diagnostic:null};
 }
 
 function cleanTpexFieldName(value:unknown):string {
@@ -524,7 +551,7 @@ function parseOtcAfterTradingQuotes(raw:any, expectedDate:string):OtcQuoteRows {
 
   const rows = new Map<string,{volume:number;close:number;changePct:number|null}>();
   const sourceCodes = new Set<string>();
-  const invalidCodes = new Set<string>();
+  const invalidFields = new Map<string,string[]>();
   for (const row of table.rows) {
     if (!Array.isArray(row)) continue;
     const code = String(row[codeIx] ?? "").trim();
@@ -538,11 +565,14 @@ function parseOtcAfterTradingQuotes(raw:any, expectedDate:string):OtcQuoteRows {
       ? (change/previousClose)*100
       : null;
     if (volume!==null && close!==null) rows.set(code,{volume,close,changePct});
-    else invalidCodes.add(code);
+    else invalidFields.set(code, [
+      ...(close === null ? ["收盤價"] : []),
+      ...(volume === null ? ["成交股數"] : []),
+    ]);
   }
   if (rows.size===0) throw new Error("官網日期行情已回應，但沒有成功解析普通股價量欄位");
   return {
-    asOf,rows,sourceCodes,invalidCodes,
+    asOf,rows,sourceCodes,invalidFields,
     diagnostic:"行情來源：櫃買中心官網指定日期資料（afterTrading/otc，type=EW）"
   };
 }
@@ -589,7 +619,7 @@ async function getLatestOtcMarketRows(expectedDate:string): Promise<OtcQuoteRows
     asOf:observedDate,
     rows:new Map(),
     sourceCodes:new Set(),
-    invalidCodes:new Set(),
+    invalidFields:new Map(),
     diagnostic
   };
 }
@@ -598,7 +628,7 @@ async function getLatestStockMarketRows(expectedDate:string): Promise<{
   asOf:string|null;
   rows:Map<string,{volume:number;close:number;changePct:number|null}>;
   sourceCodes:Set<string>;
-  invalidCodes:Set<string>;
+  invalidFields:Map<string,string[]>;
 }> {
   try {
     const raw = await getJson("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL");
@@ -606,9 +636,9 @@ async function getLatestStockMarketRows(expectedDate:string): Promise<{
     const asOf = normalizeDate(raw.find((r:any)=>r?.Date)?.Date);
     const rows = new Map<string,{volume:number;close:number;changePct:number|null}>();
     const sourceCodes = new Set<string>();
-    const invalidCodes = new Set<string>();
+    const invalidFields = new Map<string,string[]>();
     // Do not join a quote snapshot from a different source date to today's T86 flows.
-    if (!asOf || asOf !== expectedDate) return {asOf,rows,sourceCodes,invalidCodes};
+    if (!asOf || asOf !== expectedDate) return {asOf,rows,sourceCodes,invalidFields};
     for (const row of raw) {
       const code = String(row.Code ?? row["證券代號"] ?? "").trim();
       if (!isStockCode(code)) continue;
@@ -621,11 +651,14 @@ async function getLatestStockMarketRows(expectedDate:string): Promise<{
         ? (change / previousClose) * 100
         : null;
       if (volume !== null && close !== null) rows.set(code,{volume,close,changePct});
-      else invalidCodes.add(code);
+      else invalidFields.set(code, [
+      ...(close === null ? ["收盤價"] : []),
+      ...(volume === null ? ["成交股數"] : []),
+    ]);
     }
-    return {asOf,rows,sourceCodes,invalidCodes};
+    return {asOf,rows,sourceCodes,invalidFields};
   } catch {
-    return {asOf:null,rows:new Map(),sourceCodes:new Set(),invalidCodes:new Set()};
+    return {asOf:null,rows:new Map(),sourceCodes:new Set(),invalidFields:new Map()};
   }
 }
 
@@ -638,7 +671,7 @@ function buildMarketFlowSnapshot(
     asOf:string|null;
     rows:Map<string,{volume:number;close:number;changePct:number|null}>;
     sourceCodes?:Set<string>;
-    invalidCodes?:Set<string>;
+    invalidFields?:Map<string,string[]>;
     diagnostic?:string|null;
   },
 ):ForeignMarketFlowSnapshot {
@@ -679,16 +712,17 @@ function buildMarketFlowSnapshot(
         reasonCode="source-unavailable";
       } else if (prices.asOf!==date) {
         reasonCode="date-mismatch";
-      } else if (prices.invalidCodes?.has(stock.code)) {
+      } else if (prices.invalidFields?.has(stock.code)) {
         reasonCode="invalid-quote-data";
       } else {
         reasonCode="source-row-missing";
       }
+      const invalidFieldNames = prices.invalidFields?.get(stock.code) ?? [];
       const reason =
         reasonCode==="date-mismatch"
           ? "行情來源日 " + String(prices.asOf) + " 與外資資料日 " + String(date) + " 不一致，為避免錯配而不使用。"
           : reasonCode==="invalid-quote-data"
-            ? "行情來源有回傳此代號，但收盤價或成交量欄位缺漏／無效。"
+            ? `行情來源有回傳此代號，但 ${invalidFieldNames.length ? invalidFieldNames.join("、") : "收盤價或成交股數"} 欄位缺漏／無效。`
             : reasonCode==="source-row-missing"
               ? "行情來源未回傳此代號；可能是當日無成交、停牌、代號差異或來源缺列，仍需核對。"
               : "行情來源未成功提供可用資料，暫時無法判斷個股價量。";

@@ -637,9 +637,10 @@ export default function Home() {
                 <span>近 20 筆已存檔快照｜按上市與上櫃分開追蹤個股</span>
               </div>
               <div className="strategy-coverage">
-                <span>可用合併產業日：{strategyBrief?.persistence.sectorObservedDays ?? 0} 日</span>
+                <span>過去已存檔產業日（不含本日）：{strategyBrief?.persistence.storedSectorDays ?? 0} 日</span>
+                <span>產業觀察日（含本次即時資料）：{strategyBrief?.persistence.sectorObservedDays ?? 0} 日</span>
                 {(strategyBrief?.persistence.marketObservedDays ?? []).map((item)=>(
-                  <span key={item.market}>{item.market}個股排行：{item.observedDays} 日</span>
+                  <span key={item.market}>{item.market}個股資料日（含本日）：{item.observedDays} 日</span>
                 ))}
               </div>
               <div className="strategy-persistence-grid">

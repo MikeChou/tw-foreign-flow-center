@@ -283,6 +283,7 @@ const tenDayDirectionalBrief = buildStrategyBrief({
 });
 assert.equal(tenDayDirectionalBrief.cards[0].confidence,"high");
 assert.match(tenDayDirectionalBrief.cards[0].evidence.join(" "),/10 個交易日/);
+assert.match(persistenceBrief.cards[2].evidence.join(" "),/過去已存檔產業資料日（不含本日）：4 個不同資料日/);
 
 const mixedCoverageBrief = buildStrategyBrief({
   cash:metric(1000),
@@ -382,6 +383,7 @@ const persistenceBrief = buildStrategyBrief({
   marketFlows:currentPersistenceMarkets,
   history:persistenceHistory,
 });
+assert.equal(persistenceBrief.persistence.storedSectorDays,4);
 assert.equal(persistenceBrief.persistence.sectorObservedDays,5);
 assert.equal(persistenceBrief.persistence.inflowSectors[0].industry,"半導體業");
 assert.equal(persistenceBrief.persistence.inflowSectors[0].positiveDays,5);

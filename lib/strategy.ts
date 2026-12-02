@@ -86,6 +86,7 @@ export type QuoteIssueHistory = {
 };
 
 export type PersistenceResearch = {
+  storedSectorDays: number;
   sectorObservedDays: number;
   inflowSectors: PersistentSector[];
   outflowSectors: PersistentSector[];
@@ -359,9 +360,9 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
     .slice(0,3);
   const historicalSectorDates = new Set(
     history
-      .filter((row)=>Array.isArray(row.payload?.foreignSectorFlows) && row.payload!.foreignSectorFlows!.length>0)
+      .filter((row)=>Array.isArray(row.payload?.foreignSectorFlows) && row.payload!.foreignSectorFlows!.some((sector)=>sector.market === "合併"))
       .map((row)=>row.payload?.foreignFlowBreadth?.asOf || row.trade_date)
-      .filter(Boolean)
+      .filter((date)=>Boolean(date) && date !== cash.asOf)
   );
   const historicalSectorDays=historicalSectorDates.size;
   const marketStockCount=marketFlows.reduce((sum,market)=>sum+market.stockCount,0);
@@ -394,7 +395,7 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
         "相對淨流出／賣超較多：",
         ...weakEvidence,
         `排名依據：${hasEstimatedValues ? "同日收盤價乘淨買賣股數的估算金額" : "淨買賣超家數廣度；尚未取得足夠的同日價格覆蓋"}。`,
-        `可用歷史產業快照：${historicalSectorDays} 個不同資料日。`,
+        `過去已存檔產業資料日（不含本日）：${historicalSectorDays} 個不同資料日。`,
         quoteCoverage===null
           ? "目前沒有可計算的價量配對覆蓋率。"
           : `上市＋上櫃同日價量配對：${marketPricedCount}/${marketStockCount} 檔（${(quoteCoverage*100).toFixed(2)}%）。`,
@@ -424,11 +425,14 @@ function buildPersistenceResearch(input:{
   const sectorByDate = new Map<string, ForeignSectorFlow[]>();
   for (const row of input.history) {
     const sourceDate = row.payload?.foreignFlowBreadth?.asOf || row.trade_date;
-    const sectors = row.payload?.foreignSectorFlows;
-    if (sourceDate && sectors?.length) {
-      sectorByDate.set(sourceDate, sectors.filter((sector) => sector.market === "合併"));
-    }
+    const combined = (row.payload?.foreignSectorFlows ?? []).filter((sector) => sector.market === "合併");
+    if (sourceDate && combined.length) sectorByDate.set(sourceDate, combined);
   }
+  const storedSectorDays = [...sectorByDate.keys()]
+    .filter((date) => date !== input.currentDate)
+    .sort((a,b)=>a.localeCompare(b))
+    .slice(-20)
+    .length;
   if (input.currentDate && input.currentSectors.length) {
     sectorByDate.set(input.currentDate, input.currentSectors.filter((sector) => sector.market === "合併"));
   }
@@ -645,6 +649,7 @@ function buildPersistenceResearch(input:{
   ).slice(0,30);
 
   return {
+    storedSectorDays,
     sectorObservedDays: sectorDates.length,
     inflowSectors: inflowSectors.slice(0,10),
     outflowSectors: outflowSectors.slice(0,10),

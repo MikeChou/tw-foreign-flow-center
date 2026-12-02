@@ -182,6 +182,7 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
     buildSnapshot,
     hasCurrentSnapshotSchema,
     shouldPreserveExistingSnapshot,
+    isSnapshotReadyForDailyArchive,
     SNAPSHOT_SCHEMA_VERSION,
   } = moduleBox.exports;
   const matching = await buildSnapshot();
@@ -190,6 +191,7 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 1 }), false);
   assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 3 }), false);
   assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 4 }), false);
+  assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 5 }), false);
   const legacySnapshot = { ...matching };
   delete legacySnapshot.snapshotSchemaVersion;
   assert.equal(hasCurrentSnapshotSchema(legacySnapshot), false);
@@ -207,6 +209,24 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
     matching,
   ), false);
   assert.equal(shouldPreserveExistingSnapshot(matching, matching), false);
+  assert.equal(isSnapshotReadyForDailyArchive(matching), true);
+
+  const incompleteOtcArchive = {
+    ...matching,
+    otcForeignCashNetShares: { ...matching.otcForeignCashNetShares, value: null, asOf: null },
+    combinedForeignCashNetShares: { ...matching.combinedForeignCashNetShares, value: null, asOf: null },
+    foreignFlowBreadth: { ...matching.foreignFlowBreadth, asOf: null, stockCount: 0 },
+    foreignMarketFlows: matching.foreignMarketFlows.map((market) => market.market === "上櫃"
+      ? { ...market, flowStatus: "unavailable", asOf: null, stockCount: 0 }
+      : market),
+  };
+  assert.equal(isSnapshotReadyForDailyArchive(incompleteOtcArchive), false);
+
+  const mismatchedFuturesArchive = {
+    ...matching,
+    futuresNetOi: { ...matching.futuresNetOi, asOf: "2026-11-30" },
+  };
+  assert.equal(isSnapshotReadyForDailyArchive(mismatchedFuturesArchive), false);
 
   // A same-day degraded retry must not overwrite an already complete saved snapshot.
   const degradedSameDaySnapshot = {
@@ -283,7 +303,7 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   const invalidQuoteMarket = invalidQuoteSnapshot.foreignMarketFlows.find((market) => market.market === "上櫃");
   assert.equal(invalidQuoteMarket.unmatchedStocks.length, 1);
   assert.equal(invalidQuoteMarket.unmatchedStocks[0].reasonCode, "invalid-quote-data");
-  assert.match(invalidQuoteMarket.unmatchedStocks[0].reason, /欄位缺漏／無效/);
+  assert.match(invalidQuoteMarket.unmatchedStocks[0].reason, /收盤價.*欄位缺漏／無效/);
   tpexInvalidQuoteCode = null;
   assert.equal(listed.topBuys.find((stock) => stock.code === "2330").industry, "半導體業");
   assert.equal(listed.topSells.find((stock) => stock.code === "2317").industry, "其他電子業");
