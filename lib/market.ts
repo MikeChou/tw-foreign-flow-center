@@ -7,6 +7,44 @@ export type Metric = {
   note: string;
   signal: Signal;
 };
+export type ForeignStockFlow = {
+  code: string;
+  name: string;
+  industry: string;
+  buyShares: number;
+  sellShares: number;
+  netShares: number;
+  tradeVolume: number | null;
+  closePrice: number | null;
+  dailyChangePct: number | null;
+  netToVolumePct: number | null;
+  estimatedNetAmount: number | null;
+};
+
+export type ForeignSectorFlow = {
+  industry: string;
+  stockCount: number;
+  netBuyCount: number;
+  netSellCount: number;
+  netFlatCount: number;
+  netBuyRatio: number;
+  netShares: number;
+  estimatedNetAmount: number | null;
+  pricedStockCount: number;
+};
+
+export type ForeignFlowBreadth = {
+  asOf: string | null;
+  stockCount: number;
+  netBuyStocks: number;
+  netSellStocks: number;
+  netFlatStocks: number;
+  netBuyRatio: number | null;
+  netSellRatio: number | null;
+  pricedStockCount: number;
+  priceAsOf: string | null;
+};
+
 export type Snapshot = {
   tradeDate: string | null;
   fetchedAt: string;
@@ -15,6 +53,10 @@ export type Snapshot = {
   securitiesLendingSellBalance: Metric;
   marginShortBalance: Metric;
   marketIndex: Metric;
+  foreignFlowBreadth: ForeignFlowBreadth;
+  topForeignBuys: ForeignStockFlow[];
+  topForeignSells: ForeignStockFlow[];
+  foreignSectorFlows: ForeignSectorFlow[];
   overall: Signal;
   score: number | null;
   reasons: string[];
@@ -38,6 +80,9 @@ function normalizeDate(value: unknown): string | null {
   const s = String(value).trim();
   const compact = s.match(/^(\d{4})(\d{2})(\d{2})$/);
   if (compact) return `${compact[1]}-${compact[2]}-${compact[3]}`;
+  if (s.length === 7 && /^\\d+$/.test(s)) {
+    return `${Number(s.slice(0, 3)) + 1911}-${s.slice(3, 5)}-${s.slice(5, 7)}`;
+  }
   const fullYear = s.match(/^(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
   if (fullYear) return `${fullYear[1]}-${fullYear[2].padStart(2, "0")}-${fullYear[3].padStart(2, "0")}`;
   const roc = s.match(/(\d{2,3})\D+(\d{1,2})\D+(\d{1,2})/);
@@ -64,20 +109,177 @@ async function getJson(url: string): Promise<any> {
   if (!r.ok) throw new Error(`來源回應 ${r.status}`);
   return r.json();
 }
-async function latestT86(): Promise<{value:number|null; date:string|null; note:string}> {
+type RawForeignStockFlow = {
+  code: string;
+  name: string;
+  buyShares: number;
+  sellShares: number;
+  netShares: number;
+};
+
+async function latestT86(): Promise<{value:number|null; date:string|null; note:string; stocks:RawForeignStockFlow[]}> {
   for (let back=0; back<7; back++) {
     const date = taipeiYmd(back);
     try {
       const j = await getJson(`${TWSE_T86}?response=json&date=${date}&selectType=ALLBUT0999`);
       if (!Array.isArray(j.data) || j.data.length === 0 || !Array.isArray(j.fields)) continue;
-      const ix = j.fields.findIndex((x:string)=>x.includes("外陸資買賣超股數(不含外資自營商)"));
-      if (ix < 0) continue;
-      const total = j.data.reduce((sum:number,row:any[])=>sum+(n(row[ix]) ?? 0),0);
-      return { value: total, date: `${date.slice(0,4)}-${date.slice(4,6)}-${date.slice(6,8)}`, note:"上市股票外陸資買賣超股數加總；不含外資自營商。單位為股，不等同買賣金額。" };
+      const codeIx = j.fields.findIndex((x:string)=>x.includes("證券代號"));
+      const nameIx = j.fields.findIndex((x:string)=>x.includes("證券名稱"));
+      const buyIx = j.fields.findIndex((x:string)=>x.includes("外陸資買進股數(不含外資自營商)"));
+      const sellIx = j.fields.findIndex((x:string)=>x.includes("外陸資賣出股數(不含外資自營商)"));
+      const netIx = j.fields.findIndex((x:string)=>x.includes("外陸資買賣超股數(不含外資自營商)"));
+      if ([codeIx,nameIx,buyIx,sellIx,netIx].some(ix=>ix<0)) continue;
+      const stocks:RawForeignStockFlow[] = j.data
+        .filter((row:any[])=>Array.isArray(row) && isStockCode(row[codeIx]))
+        .map((row:any[])=>({
+          code:String(row[codeIx]).trim(),
+          name:String(row[nameIx] ?? "").trim(),
+          buyShares:n(row[buyIx]) ?? 0,
+          sellShares:n(row[sellIx]) ?? 0,
+          netShares:n(row[netIx]) ?? 0,
+        }));
+      if (!stocks.length) continue;
+      const total = stocks.reduce((sum,row)=>sum+row.netShares,0);
+      return {
+        value: total,
+        date: normalizeDate(j.date ?? date),
+        note:"上市股票外陸資買賣超股數加總；不含外資自營商。單位為股，不等同買賣金額。",
+        stocks,
+      };
     } catch {}
   }
-  return {value:null,date:null,note:"目前無法取得最近交易日 T86 資料。"};
+  return {value:null,date:null,note:"目前無法取得最近交易日 T86 資料。",stocks:[]};
 }
+
+async function getStockIndustryMap(): Promise<Map<string,string>> {
+  const rows = await getJson("https://openapi.twse.com.tw/v1/opendata/t187ap03_L");
+  const map = new Map<string,string>();
+  if (!Array.isArray(rows)) return map;
+  for (const row of rows) {
+    const code = String(row["公司代號"] ?? row["公司代碼"] ?? "").trim();
+    const industry = String(row["產業別"] ?? "").trim();
+    if (code && industry) map.set(code,industry);
+  }
+  return map;
+}
+
+async function getLatestStockMarketRows(expectedDate:string): Promise<{
+  asOf:string|null;
+  rows:Map<string,{volume:number;close:number;changePct:number|null}>;
+}> {
+  try {
+    const raw = await getJson("https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL");
+    if (!Array.isArray(raw)) throw new Error("上市個股日成交資料格式不符");
+    const asOf = normalizeDate(raw.find((r:any)=>r?.Date)?.Date);
+    const rows = new Map<string,{volume:number;close:number;changePct:number|null}>();
+    // Do not join a quote snapshot from a different source date to today's T86 flows.
+    if (!asOf || asOf !== expectedDate) return {asOf,rows};
+    for (const row of raw) {
+      const code = String(row.Code ?? row["證券代號"] ?? "").trim();
+      if (!isStockCode(code)) continue;
+      const volume = n(row.TradeVolume ?? row["成交股數"]);
+      const close = n(row.ClosingPrice ?? row["收盤價"]);
+      const change = n(row.Change ?? row["漲跌價差"]);
+      const previousClose = close !== null && change !== null ? close - change : null;
+      const changePct = previousClose !== null && previousClose > 0 && change !== null
+        ? (change / previousClose) * 100
+        : null;
+      if (volume !== null && close !== null) rows.set(code,{volume,close,changePct});
+    }
+    return {asOf,rows};
+  } catch {
+    return {asOf:null,rows:new Map()};
+  }
+}
+
+async function enrichForeignFlows(stocks:RawForeignStockFlow[], date:string|null):Promise<{
+  breadth:ForeignFlowBreadth;
+  topBuys:ForeignStockFlow[];
+  topSells:ForeignStockFlow[];
+  sectors:ForeignSectorFlow[];
+}> {
+  if (!date || !stocks.length) {
+    return {
+      breadth:{asOf:date,stockCount:0,netBuyStocks:0,netSellStocks:0,netFlatStocks:0,netBuyRatio:null,netSellRatio:null,pricedStockCount:0,priceAsOf:null},
+      topBuys:[],topSells:[],sectors:[],
+    };
+  }
+
+  const [industryResult,priceResult] = await Promise.allSettled([
+    getStockIndustryMap(),
+    getLatestStockMarketRows(date),
+  ]);
+  const industries = industryResult.status==="fulfilled" ? industryResult.value : new Map<string,string>();
+  const prices = priceResult.status==="fulfilled" ? priceResult.value : {asOf:null,rows:new Map<string,{volume:number;close:number;changePct:number|null}>()};
+
+  const enriched:ForeignStockFlow[] = stocks.map(stock=>{
+    const price = prices.rows.get(stock.code);
+    const industry = industries.get(stock.code) ?? "未分類";
+    return {
+      ...stock,
+      industry,
+      tradeVolume:price?.volume ?? null,
+      closePrice:price?.close ?? null,
+      dailyChangePct:price?.changePct ?? null,
+      netToVolumePct:price && price.volume>0 ? (stock.netShares/price.volume)*100 : null,
+      estimatedNetAmount:price ? stock.netShares*price.close : null,
+    };
+  });
+
+  const netBuyStocks = enriched.filter(row=>row.netShares>0).length;
+  const netSellStocks = enriched.filter(row=>row.netShares<0).length;
+  const netFlatStocks = enriched.length-netBuyStocks-netSellStocks;
+  const bySector = new Map<string,ForeignStockFlow[]>();
+  for (const stock of enriched) {
+    const group = bySector.get(stock.industry) ?? [];
+    group.push(stock);
+    bySector.set(stock.industry,group);
+  }
+  const sectors:ForeignSectorFlow[] = [...bySector.entries()].map(([industry,group])=>{
+    const netBuyCount=group.filter(row=>row.netShares>0).length;
+    const netSellCount=group.filter(row=>row.netShares<0).length;
+    const priced=group.filter(row=>row.estimatedNetAmount!==null);
+    return {
+      industry,
+      stockCount:group.length,
+      netBuyCount,
+      netSellCount,
+      netFlatCount:group.length-netBuyCount-netSellCount,
+      netBuyRatio:group.length?netBuyCount/group.length:0,
+      netShares:group.reduce((sum,row)=>sum+row.netShares,0),
+      estimatedNetAmount:priced.length?priced.reduce((sum,row)=>sum+(row.estimatedNetAmount ?? 0),0):null,
+      pricedStockCount:priced.length,
+    };
+  }).sort((a,b)=>{
+    if (a.estimatedNetAmount!==null && b.estimatedNetAmount!==null) return b.estimatedNetAmount-a.estimatedNetAmount;
+    return b.netShares-a.netShares;
+  });
+
+  const useEstimatedAmount = enriched.some(row=>row.estimatedNetAmount!==null);
+  const rankValue=(row:ForeignStockFlow)=>useEstimatedAmount
+    ? (row.estimatedNetAmount ?? 0)
+    : row.netShares;
+  const topBuys=enriched.filter(row=>row.netShares>0).sort((a,b)=>rankValue(b)-rankValue(a)).slice(0,20);
+  const topSells=enriched.filter(row=>row.netShares<0).sort((a,b)=>rankValue(a)-rankValue(b)).slice(0,20);
+
+  return {
+    breadth:{
+      asOf:date,
+      stockCount:enriched.length,
+      netBuyStocks,
+      netSellStocks,
+      netFlatStocks,
+      netBuyRatio:enriched.length?netBuyStocks/enriched.length:null,
+      netSellRatio:enriched.length?netSellStocks/enriched.length:null,
+      pricedStockCount:enriched.filter(row=>row.closePrice!==null).length,
+      priceAsOf:prices.asOf,
+    },
+    topBuys,
+    topSells,
+    sectors,
+  };
+}
+
 async function latestTaifex(): Promise<{value:number|null;date:string|null;note:string}> {
   try {
     const rows = await getJson(TAIFEX_FUTURES);
@@ -159,6 +361,7 @@ function classify(foreign:number|null, futures:number|null, sbl:number|null): {o
 }
 export async function buildSnapshot():Promise<Snapshot>{
   const [cash,fut,sbl,margin,index]=await Promise.all([latestT86(),latestTaifex(),latestSbl(),latestMargin(),latestMarketIndex()]);
+  const stockFlow = await enrichForeignFlows(cash.stocks,cash.date);
   const datesMatch = Boolean(cash.date && fut.date && cash.date === fut.date);
   const verdict = datesMatch
     ? classify(cash.value,fut.value,sbl.value)
@@ -174,6 +377,10 @@ export async function buildSnapshot():Promise<Snapshot>{
     securitiesLendingSellBalance:{value:sbl.value,unit:sbl.unit,asOf:sbl.date,source:"TWSE TWT93U",note:sbl.note,signal:"neutral"},
     marginShortBalance:{value:margin.value,unit:margin.unit,asOf:margin.date,source:"TWSE MI_MARGN",note:margin.note,signal:"neutral"},
     marketIndex:{value:index.value,unit:"點",asOf:index.date,source:"TWSE FMTQIK",note:index.note,signal:"neutral"},
+    foreignFlowBreadth:stockFlow.breadth,
+    topForeignBuys:stockFlow.topBuys,
+    topForeignSells:stockFlow.topSells,
+    foreignSectorFlows:stockFlow.sectors,
     ...verdict,
     sources:[{label:"證交所三大法人買賣超日報",url:"https://www.twse.com.tw/zh/trading/foreign/t86.html"},{label:"期交所三大法人期貨未平倉",url:"https://openapi.taifex.com.tw/"},{label:"證交所借券及借券賣出說明",url:"https://www.twse.com.tw/zh/products/sbl/disclosures/info.html"},{label:"證交所融資融券資訊",url:"https://www.twse.com.tw/zh/trading/margin/MI_MARGN.html"},{label:"證交所集中市場每日成交資訊",url:"https://www.twse.com.tw/zh/trading/historical/stock-day.html"}]
   };
