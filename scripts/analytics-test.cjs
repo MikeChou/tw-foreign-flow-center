@@ -141,3 +141,12 @@ assert.equal(mismatchedRelations[1].count, 0);
 assert.equal(mismatchedRelations[2].count, 0);
 
 console.log("PASS: exact source-date matching and exploratory daily/forward-return correlations");
+
+const directionsWithUnavailable = moduleBox.exports.countRecentDirections([
+  ...history,
+  { trade_date: "2026-12-02", overall: "unavailable", score: null, payload: {} },
+], 6);
+assert.equal(directionsWithUnavailable.count, 6);
+assert.equal(directionsWithUnavailable.bullish, 1);
+assert.equal(directionsWithUnavailable.neutral, 1);
+assert.equal(directionsWithUnavailable.bearish, 4);
