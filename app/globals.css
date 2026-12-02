@@ -198,3 +198,54 @@ a{color:#9fc4ff;text-decoration:none}
   .backtest-metrics{grid-template-columns:1fr}
   .backtest-heading h3{font-size:13px}
 }
+
+
+.strategy-intelligence-panel{padding:22px}
+.strategy-header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px}
+.strategy-coverage{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0 15px}
+.strategy-coverage span{border:1px solid #304762;background:#10243a;color:#aebfd4;border-radius:7px;padding:6px 9px;font-size:10px}
+.strategy-card-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
+.strategy-card{min-width:0;background:#0c1929;border:1px solid #30435d;border-radius:12px;padding:15px}
+.strategy-card.tone-bullish{border-color:#286b55}
+.strategy-card.tone-bearish{border-color:#7a3c49}
+.strategy-card.tone-warning{border-color:#8b6b32}
+.strategy-card-top{display:flex;align-items:center;justify-content:space-between;gap:9px}
+.strategy-card-title{font-size:12px;color:#cad8ea;font-weight:700}
+.confidence{white-space:nowrap;font-size:9px;border-radius:20px;padding:5px 7px;background:#26364b;color:#bac9db}
+.confidence-low{background:#3a3020;color:#f2d394}
+.confidence-medium{background:#24374f;color:#bcd6f8}
+.confidence-high{background:#193a31;color:#a4e3c8}
+.confidence-unavailable{background:#29364a;color:#a7b5c7}
+.strategy-card h3{font-size:15px;line-height:1.6;margin:12px 0;color:#eef4fc}
+.strategy-card.tone-bullish h3{color:var(--green)}
+.strategy-card.tone-bearish h3{color:var(--red)}
+.strategy-card.tone-warning h3{color:var(--amber)}
+.strategy-subtitle{margin-top:12px;margin-bottom:5px;color:#8fabc9;font-size:10px;font-weight:700;letter-spacing:.4px}
+.strategy-evidence,.strategy-muted,.strategy-watch{position:relative;margin:4px 0;padding-left:11px;color:#c3d1e2;font-size:10px;line-height:1.75}
+.strategy-evidence:before,.strategy-muted:before,.strategy-watch:before{position:absolute;left:0;top:0;content:"•";color:#72aaff}
+.strategy-muted{color:#a4b4c8}
+.strategy-muted:before{color:#e0b35b}
+.strategy-watch{color:#a8c9ed}
+.strategy-watch:before{color:#66cbb1}
+.strategy-detail-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px;margin-top:12px}
+.strategy-detail-card{min-width:0;padding:15px;background:#0d1b2d;border:1px solid #293e58;border-radius:11px}
+.strategy-detail-card h3{font-size:13px;color:#dbe7f5;margin:0 0 6px}
+.strategy-detail-card>.muted{font-size:10px;margin-bottom:10px}
+.strategy-stock-list{display:flex;flex-direction:column;gap:3px}
+.strategy-stock-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid #26384f}
+.stock-name{min-width:0;display:flex;flex-direction:column;gap:3px}
+.stock-name strong{color:#e2ebf7;font-size:11px}
+.stock-name small{color:#8fa3bc;font-size:9px}
+.stock-flow{text-align:right;min-width:0}
+.stock-flow strong{display:block;font-size:10px;white-space:nowrap}
+.stock-flow small{display:block;color:#94a8c0;font-size:9px;margin-top:3px}
+.flow-positive{color:var(--green)}
+.flow-negative{color:var(--red)}
+.sector-row{display:grid;grid-template-columns:minmax(80px,1fr) auto;gap:4px 10px;align-items:center;padding:8px 0;border-top:1px solid #26384f}
+.sector-row strong{font-size:11px;color:#dbe7f5}
+.sector-row span{font-size:11px;color:#c7d8ec;text-align:right}
+.sector-row small{grid-column:1/-1;color:#8fa3bc;font-size:9px}
+.strategy-disclaimer{margin-top:13px;padding:11px 13px;border-left:3px solid var(--amber);background:#2a251b;color:#d3c19d;border-radius:0 8px 8px 0;font-size:10px;line-height:1.8}
+@media(max-width:1050px){.strategy-card-grid{grid-template-columns:1fr}.strategy-card h3{font-size:14px}}
+@media(max-width:700px){.strategy-detail-grid{grid-template-columns:1fr}}
+@media(max-width:560px){.strategy-intelligence-panel{padding:16px}.strategy-header{align-items:flex-start}.strategy-coverage{gap:5px}.strategy-coverage span{font-size:9px}}
