@@ -479,6 +479,7 @@ export default function Home() {
                     : market.quoteStatus === "no-valid-price-rows" ? "日期相同但未解析到行情列"
                     : market.quoteStatus === "partial-coverage" ? "行情配對未達八成"
                     : "行情來源暫不可用"}
+                  {market.quoteDiagnostic ? `｜${market.quoteDiagnostic}` : ""}
                 </span>
               ))}
               <span>
