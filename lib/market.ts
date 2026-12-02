@@ -61,6 +61,7 @@ export type ForeignMarketFlowSnapshot = ForeignMarketBreadth & {
 export type ForeignFlowBreadth = {
   asOf: string | null;
   stockCount: number;
+  netShares: number;
   netBuyStocks: number;
   netSellStocks: number;
   netFlatStocks: number;
@@ -413,7 +414,7 @@ function buildMarketFlowSnapshot(
     netSellRatio:enriched.length?netSellStocks/enriched.length:null,
     pricedStockCount:pricedCount,
     industryClassifiedCount,
-    priceAsOf:prices.asOf===date?prices.asOf:null,
+    priceAsOf:prices.asOf===date && enriched.length>0 && pricedCount/enriched.length>=0.8 ? prices.asOf : null,
     topBuys,
     topSells,
     sectors,
@@ -456,8 +457,8 @@ async function enrichForeignMarkets(
       combinedBreadth:{
         asOf:null,stockCount:0,netShares:0,netBuyStocks:0,netSellStocks:0,netFlatStocks:0,
         netBuyRatio:null,netSellRatio:null,pricedStockCount:0,industryClassifiedCount:0,
-        priceAsOf:null,markets:markets.map(({market,asOf,stockCount,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf})=>({
-          market,asOf,stockCount,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf
+        priceAsOf:null,markets:markets.map(({market,asOf,stockCount,netShares,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf})=>({
+          market,asOf,stockCount,netShares,netBuyStocks,netSellStocks,netFlatStocks,netBuyRatio,netSellRatio,pricedStockCount,industryClassifiedCount,priceAsOf
         })),
       },
       combinedBuys:[],
