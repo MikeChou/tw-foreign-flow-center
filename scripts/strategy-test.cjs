@@ -285,6 +285,9 @@ function marketSnapshot(market, date, buyList, sellList, sectorList=[], unmatche
     topSells:sellList,
     sectors:sectorList,
     unmatchedStocks,
+    pricedStockCodes:[...buyList,...sellList]
+      .filter((item)=>!unmatchedStocks.some((issue)=>issue.code===item.code))
+      .map((item)=>item.code),
   };
 }
 
@@ -373,6 +376,30 @@ const recoveredQuoteGapBrief = buildStrategyBrief({
 });
 const recoveredQuoteGap = recoveredQuoteGapBrief.persistence.quoteIssues.find((item)=>item.code==="6488");
 assert.equal(recoveredQuoteGap.currentlyUnmatched,false);
+assert.equal(recoveredQuoteGap.resolutionStatus,"recovered");
 assert.equal(recoveredQuoteGap.occurrenceDays,4);
 
-console.log("PASS: five-day persistent sector inflow/outflow, recurring stocks, and quote-gap recovery tracking");
+const unobservedQuoteGapBrief = buildStrategyBrief({
+  cash:metric(1000000000,"2026-12-01"),
+  futures:metric(25000,"2026-12-01"),
+  breadth:{
+    asOf:"2026-12-01",stockCount:4,netShares:1000000,
+    netBuyStocks:2,netSellStocks:2,netFlatStocks:0,
+    netBuyRatio:0.5,netSellRatio:0.5,pricedStockCount:4,
+    industryClassifiedCount:4,priceAsOf:"2026-12-01",
+    markets:[marketBreadth("上市",800,2,1,1),marketBreadth("上櫃",200,2,1,1)],
+  },
+  sectors:currentPersistenceSectors,
+  marketFlows:currentPersistenceMarkets.map((market)=>({
+    ...market,
+    topBuys:market.market==="上櫃"?[]:market.topBuys,
+    unmatchedStocks:[],
+    pricedStockCodes:market.market==="上櫃"?[]:market.pricedStockCodes,
+  })),
+  history:persistenceHistory,
+});
+const unobservedQuoteGap = unobservedQuoteGapBrief.persistence.quoteIssues.find((item)=>item.code==="6488");
+assert.equal(unobservedQuoteGap.resolutionStatus,"not-observed");
+assert.equal(unobservedQuoteGap.currentlyUnmatched,false);
+
+console.log("PASS: quote-gap persistence distinguishes confirmed recovery from symbols absent in later source feeds");
