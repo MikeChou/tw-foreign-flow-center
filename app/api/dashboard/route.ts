@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { buildSnapshot } from "@/lib/market";
+import { buildSnapshot, hasCurrentSnapshotSchema } from "@/lib/market";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +31,10 @@ export async function GET() {
         const savedAt = Date.parse(data.payload.fetchedAt ?? "");
         const ageMs = Date.now() - savedAt;
         const isFresh = Number.isFinite(savedAt) && ageMs >= 0 && ageMs < 36 * 60 * 60 * 1000;
+        // A snapshot can be fresh by age but stale by schema after a deployment.
+        // Require the current schema so old OTC quote/industry results cannot mask the new parser.
         const hasStrategyData =
+          hasCurrentSnapshotSchema(data.payload) &&
           Boolean(data?.payload?.foreignFlowBreadth) &&
           Array.isArray(data?.payload?.foreignFlowBreadth?.markets) &&
           Boolean(data?.payload?.otcForeignCashNetShares) &&

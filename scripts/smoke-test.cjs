@@ -164,8 +164,14 @@ const sandbox = {
 vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
 
 (async () => {
-  const { buildSnapshot } = moduleBox.exports;
+  const { buildSnapshot, hasCurrentSnapshotSchema, SNAPSHOT_SCHEMA_VERSION } = moduleBox.exports;
   const matching = await buildSnapshot();
+  assert.equal(matching.snapshotSchemaVersion, SNAPSHOT_SCHEMA_VERSION);
+  assert.equal(hasCurrentSnapshotSchema(matching), true);
+  assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 1 }), false);
+  const legacySnapshot = { ...matching };
+  delete legacySnapshot.snapshotSchemaVersion;
+  assert.equal(hasCurrentSnapshotSchema(legacySnapshot), false);
   const expectedDate = `${currentDate.slice(0, 4)}-${currentDate.slice(4, 6)}-${currentDate.slice(6, 8)}`;
 
   assert.equal(matching.tradeDate, expectedDate);

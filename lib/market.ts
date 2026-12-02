@@ -1,4 +1,7 @@
 export type Signal = "bullish" | "neutral" | "bearish" | "unavailable";
+
+// Increment when a data-shape or interpretation change makes older stored snapshots unsafe to reuse.
+export const SNAPSHOT_SCHEMA_VERSION = 2 as const;
 export type Metric = {
   value: number | null;
   unit: string;
@@ -77,6 +80,7 @@ export type ForeignFlowBreadth = {
 };
 
 export type Snapshot = {
+  snapshotSchemaVersion: typeof SNAPSHOT_SCHEMA_VERSION;
   tradeDate: string | null;
   fetchedAt: string;
   foreignCashNetShares: Metric;
@@ -97,6 +101,14 @@ export type Snapshot = {
   cautions: string[];
   sources: { label: string; url: string }[];
 };
+
+export function hasCurrentSnapshotSchema(value: unknown): boolean {
+  return Boolean(
+    value &&
+    typeof value === "object" &&
+    (value as { snapshotSchemaVersion?: unknown }).snapshotSchemaVersion === SNAPSHOT_SCHEMA_VERSION
+  );
+}
 
 const TWSE_T86 = "https://www.twse.com.tw/rwd/zh/fund/T86";
 const TPEX_INSTITUTIONAL = "https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading";
@@ -832,6 +844,7 @@ export async function buildSnapshot():Promise<Snapshot>{
     signal:combinedCashValue===null?"unavailable":combinedCashValue>0?"bullish":combinedCashValue<0?"bearish":"neutral",
   };
   return {
+    snapshotSchemaVersion:SNAPSHOT_SCHEMA_VERSION,
     tradeDate,
     fetchedAt:new Date().toISOString(),
     foreignCashNetShares:{
