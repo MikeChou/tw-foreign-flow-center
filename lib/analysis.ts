@@ -284,12 +284,12 @@ export function analyzeHistoricalRelationships(
     },
     {
       key: "next-day-cash",
-      label: "外資現貨淨買賣 × 大盤下一交易日報酬",
+      label: "外資現貨淨買賣 × 大盤下一筆指數資料日報酬",
       pairs: forwardCash,
     },
     {
       key: "next-day-futures-change",
-      label: "台指期淨未平倉變化 × 大盤下一交易日報酬",
+      label: "台指期淨未平倉變化 × 大盤下一筆指數資料日報酬",
       pairs: forwardFuturesChange,
     },
   ];
