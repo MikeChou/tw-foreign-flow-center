@@ -249,3 +249,10 @@ a{color:#9fc4ff;text-decoration:none}
 @media(max-width:1050px){.strategy-card-grid{grid-template-columns:1fr}.strategy-card h3{font-size:14px}}
 @media(max-width:700px){.strategy-detail-grid{grid-template-columns:1fr}}
 @media(max-width:560px){.strategy-intelligence-panel{padding:16px}.strategy-header{align-items:flex-start}.strategy-coverage{gap:5px}.strategy-coverage span{font-size:9px}}
+
+
+.strategy-market-grid{display:grid;grid-template-columns:1fr;gap:12px;margin-top:12px}
+.market-stock-columns{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:8px}
+.strategy-market-sector-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.strategy-market-grid .strategy-detail-card,.strategy-market-sector-grid .strategy-detail-card{min-width:0}
+@media(max-width:850px){.market-stock-columns,.strategy-market-sector-grid{grid-template-columns:1fr}}
