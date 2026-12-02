@@ -42,6 +42,7 @@ const marketBreadth = (market, netShares, stockCount, netBuyStocks, netSellStock
   pricedStockCount:stockCount,
   industryClassifiedCount:stockCount,
   priceAsOf:"2026-12-01",
+  flowStatus:"available",
 });
 const sector = (market, industry, stockCount, netBuyCount, netSellCount, netShares, amount) => ({
   market,
@@ -180,6 +181,43 @@ const noStockDataBrief = buildStrategyBrief({
 });
 assert.equal(noStockDataBrief.cards[0].confidence,"unavailable");
 assert.equal(noStockDataBrief.cards[2].confidence,"unavailable");
+
+const missingOtcMarkets = [
+  {
+    ...marketBreadth("上市",800,2,1,1),
+    flowStatus:"available",
+  },
+  {
+    ...marketBreadth("上櫃",0,0,0,0),
+    asOf:null,
+    flowStatus:"unavailable",
+    netShares:0,
+  },
+];
+const missingOtcFlowSnapshot = {
+  ...marketSnapshot("上市","2026-12-01",[],[],[]),
+  sectors:[],
+};
+const unavailableOtcBrief = buildStrategyBrief({
+  cash:metric(null,null),
+  futures:metric(-1200,"2026-12-01"),
+  breadth:{
+    asOf:null,stockCount:0,netShares:0,netBuyStocks:0,netSellStocks:0,netFlatStocks:0,
+    netBuyRatio:null,netSellRatio:null,pricedStockCount:0,industryClassifiedCount:0,
+    priceAsOf:null,markets:missingOtcMarkets,
+  },
+  marketFlows:[
+    {...missingOtcFlowSnapshot,flowStatus:"available"},
+    {
+      ...marketSnapshot("上櫃",null,[],[],[]),
+      flowStatus:"unavailable",
+      sectors:[],
+    },
+  ],
+});
+assert.match(unavailableOtcBrief.cards[0].evidence.join(" "),/上櫃：官方外資資料來源未取得/);
+assert.match(unavailableOtcBrief.cards[2].evidence.join(" "),/上櫃：官方外資資料來源未取得/);
+assert.doesNotMatch(unavailableOtcBrief.cards[2].evidence.join(" "),/上櫃.*0 檔有效個股/);
 
 console.log("PASS: combined listed/OTC strategy, separate-market date mismatch, directional breadth, hedge interpretation, sector ranking, and unavailable-data behavior");
 
