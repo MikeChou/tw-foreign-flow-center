@@ -426,10 +426,10 @@ export default function Home() {
         <>
           <section className="hero">
             <div className="panel">
-              <h2>每日市場總判讀</h2>
+              <h2>上市現貨 × 台指期基礎判讀</h2>
               <span className={`status ${data.overall}`}><i className="dot" />{LABELS[data.overall] ?? "資料不足"}</span>
               <div className="score">{data.score === null ? "—" : data.score}<small>{data.score === null ? " 尚未評分" : " / 100"}</small></div>
-              <div className="muted">初版籌碼方向分數。只依目前可取得的現貨與期貨訊號計算，並非漲跌機率。</div>
+              <div className="muted">此分數只使用上市 T86 現貨與臺股期貨淨未平倉方向，不代表已涵蓋上市＋上櫃全市場，也不是漲跌機率。</div>
             </div>
             <div className="panel">
               <h2>資料狀態</h2>
@@ -440,7 +440,9 @@ export default function Home() {
           </section>
 
           <section className="metrics">
-            <MetricCard title="外資現貨買賣超（上市）" m={data.foreignCashNetShares} desc="T86 外陸資買賣超股數加總，不含外資自營商。" />
+            <MetricCard title="外資現貨買賣超（上市）" m={data.foreignCashNetShares} desc="T86 上市普通股外陸資買賣超股數加總；不含外資自營商與 ETF／權證。" />
+            <MetricCard title="外資現貨買賣超（上櫃）" m={data.otcForeignCashNetShares} desc="TPEx 上櫃普通股外陸資買賣超股數加總；依官方來源資料日期呈現。" />
+            <MetricCard title="外資現貨買賣超（上市＋上櫃）" m={data.combinedForeignCashNetShares} desc="只有兩市場來源資料日期一致才合併；日期未對齊時不顯示合計。" />
             <MetricCard title="外資臺股期貨淨未平倉" m={data.futuresNetOi} desc="大台臺股期貨淨口數；負數代表淨空單。" />
             <MetricCard title="全市場借券賣出餘額" m={data.securitiesLendingSellBalance} desc="借券後實際賣出、尚未回補的市場餘額；不是外資專屬。" />
             <MetricCard title="上市市場融券餘額" m={data.marginShortBalance} desc="一般融券餘額總量；不代表外資融券部位。" />
