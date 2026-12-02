@@ -224,3 +224,82 @@ assert.match(allOutflowBrief.cards[2].headline,/淨流出/);
 assert.doesNotMatch(allOutflowBrief.cards[2].headline,/淨流入/);
 
 console.log("PASS: duplicate-date continuity guard and no false sector-inflow labels when all priced sectors are negative");
+
+
+function marketSnapshot(market, date, buyList, sellList, sectorList=[]) {
+  const stockCount = buyList.length + sellList.length;
+  const netShares = [...buyList,...sellList].reduce((sum,item)=>sum+item.netShares,0);
+  return {
+    market,
+    asOf:date,
+    stockCount,
+    netShares,
+    netBuyStocks:buyList.length,
+    netSellStocks:sellList.length,
+    netFlatStocks:0,
+    netBuyRatio:stockCount?buyList.length/stockCount:null,
+    netSellRatio:stockCount?sellList.length/stockCount:null,
+    pricedStockCount:stockCount,
+    industryClassifiedCount:stockCount,
+    priceAsOf:date,
+    topBuys:buyList,
+    topSells:sellList,
+    sectors:sectorList,
+  };
+}
+
+const persistenceHistory = [];
+const dates = ["2026-11-25","2026-11-26","2026-11-27","2026-11-30","2026-12-01"];
+for (const date of dates) {
+  const listedBuy = stock("上市","2330","台積電","半導體業",1000000,1000000000);
+  const otcBuy = stock("上櫃","6488","環球晶","半導體業",500000,250000000);
+  const listedSell = stock("上市","2317","鴻海","其他電子業",-200000,-40000000);
+  const otcSell = stock("上櫃","5274","信驊","電子零組件業",-300000,-900000000);
+  persistenceHistory.push({
+    trade_date:date,
+    payload:{
+      foreignFlowBreadth:{asOf:date},
+      foreignSectorFlows:[
+        sector("合併","半導體業",10,9,1,1500000,1250000000),
+        sector("合併","金融業",8,1,7,-700000,-800000000),
+      ],
+      foreignMarketFlows:[
+        marketSnapshot("上市",date,[listedBuy],[listedSell],[]),
+        marketSnapshot("上櫃",date,[otcBuy],[otcSell],[]),
+      ],
+    },
+  });
+}
+const currentPersistenceSectors = [
+  sector("合併","半導體業",10,9,1,1500000,1250000000),
+  sector("合併","金融業",8,1,7,-700000,-800000000),
+];
+const currentPersistenceMarkets = [
+  marketSnapshot("上市","2026-12-01",[stock("上市","2330","台積電","半導體業",1000000,1000000000)],[stock("上市","2317","鴻海","其他電子業",-200000,-40000000)],[]),
+  marketSnapshot("上櫃","2026-12-01",[stock("上櫃","6488","環球晶","半導體業",500000,250000000)],[stock("上櫃","5274","信驊","電子零組件業",-300000,-900000000)],[]),
+];
+const persistenceBrief = buildStrategyBrief({
+  cash:metric(1000000000,"2026-12-01"),
+  futures:metric(25000,"2026-12-01"),
+  breadth:{
+    asOf:"2026-12-01",stockCount:4,netShares:1000000,
+    netBuyStocks:2,netSellStocks:2,netFlatStocks:0,
+    netBuyRatio:0.5,netSellRatio:0.5,pricedStockCount:4,
+    industryClassifiedCount:4,priceAsOf:"2026-12-01",
+    markets:[marketBreadth("上市",800,2,1,1),marketBreadth("上櫃",200,2,1,1)],
+  },
+  sectors:currentPersistenceSectors,
+  marketFlows:currentPersistenceMarkets,
+  history:persistenceHistory,
+});
+assert.equal(persistenceBrief.persistence.sectorObservedDays,5);
+assert.equal(persistenceBrief.persistence.inflowSectors[0].industry,"半導體業");
+assert.equal(persistenceBrief.persistence.inflowSectors[0].positiveDays,5);
+assert.equal(persistenceBrief.persistence.outflowSectors[0].industry,"金融業");
+assert.equal(persistenceBrief.persistence.outflowSectors[0].negativeDays,5);
+assert.equal(persistenceBrief.persistence.marketObservedDays.find(x=>x.market==="上市").observedDays,5);
+assert.equal(persistenceBrief.persistence.recurringBuys.find(x=>x.code==="2330").buyAppearances,5);
+assert.equal(persistenceBrief.persistence.recurringBuys.find(x=>x.code==="6488").market,"上櫃");
+assert.equal(persistenceBrief.persistence.recurringSells.find(x=>x.code==="5274").sellAppearances,5);
+
+console.log("PASS: five-day persistent sector inflow/outflow and recurring listed/OTC stock ranking appearances");
