@@ -150,3 +150,46 @@ assert.equal(directionsWithUnavailable.count, 6);
 assert.equal(directionsWithUnavailable.bullish, 1);
 assert.equal(directionsWithUnavailable.neutral, 1);
 assert.equal(directionsWithUnavailable.bearish, 4);
+
+
+const window20 = summarizeMetricTrend(datedHistory, "foreignCashNetShares", 20);
+assert.equal(window20.required, 20);
+assert.equal(window20.count, 19); // One missing source value is not imputed.
+const window60 = summarizeMetricTrend(datedHistory, "foreignCashNetShares", 60);
+assert.equal(window60.required, 60);
+assert.equal(window60.count, 24);
+
+const backtestHistory = [];
+let indexLevel = 20000;
+for (let i = 0; i < 25; i += 1) {
+  const date = new Date(Date.UTC(2026, 2, i + 1)).toISOString().slice(0, 10);
+  const signal = i % 2 === 0 ? 1 : -1;
+  backtestHistory.push({
+    trade_date: date,
+    overall: signal > 0 ? "bullish" : "bearish",
+    score: signal > 0 ? 100 : 0,
+    payload: {
+      foreignCashNetShares: { value: signal * 1000000, asOf: date },
+      futuresNetOi: { value: signal * 50000, asOf: date },
+      marketIndex: { value: indexLevel, asOf: date },
+    },
+  });
+  indexLevel *= 1 + signal * 0.005;
+}
+
+const backtest = moduleBox.exports.backtestAlignedCashFuturesSignals(backtestHistory, 20);
+assert.equal(backtest.count, 24);
+assert.equal(backtest.wins, 24);
+assert.equal(backtest.losses, 0);
+assert.equal(backtest.unchanged, 0);
+assert.equal(backtest.winRate, 1);
+assert.ok(Math.abs(backtest.averageStrategyReturnPct - 0.5) < 1e-9);
+assert.ok(Math.abs(backtest.compoundedStrategyReturnPct - ((Math.pow(1.005, 24) - 1) * 100)) < 1e-8);
+
+const guardedBacktest = moduleBox.exports.backtestAlignedCashFuturesSignals(backtestHistory, 25);
+assert.equal(guardedBacktest.count, 24);
+assert.equal(guardedBacktest.winRate, null);
+assert.equal(guardedBacktest.averageStrategyReturnPct, null);
+assert.equal(guardedBacktest.compoundedStrategyReturnPct, null);
+
+console.log("PASS: 20/60-observation windows, missing-data guards, aligned-signal next-observation backtest, and minimum-sample suppression");
