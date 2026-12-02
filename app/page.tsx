@@ -304,7 +304,7 @@ export default function Home() {
               <h2>資料狀態</h2>
               <div className="reason">最新交易日：{data.tradeDate ?? "尚未確認"}</div>
               <div className="reason">頁面取得時間：{new Date(data.fetchedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" })}（台北時間）</div>
-              <div className="reason">資料來源：{data.dataOrigin ?? "官方資料查詢"}；每日歷史存檔需持續累積交易日資料。</div>
+              <div className="reason">資料來源：{data.dataOrigin ?? "官方資料查詢"}；{data.dataOrigin === "歷史資料庫快照" ? "目前顯示最近一次成功存檔的市場資料。" : "目前使用交易所公開來源即時查詢；歷史存檔將持續累積。"}</div>
             </div>
           </section>
 
@@ -453,8 +453,8 @@ export default function Home() {
                   <tr>
                     <th>存檔交易日</th>
                     <th>指標資料日期</th>
-                    <th>{selectedOption.label}</th>
-                    <th>方向分數</th>
+                    <th>{trendKey === "score" ? "方向分數" : selectedOption.label}</th>
+                    {trendKey !== "score" ? <th>方向分數</th> : null}
                     <th>市場判讀</th>
                   </tr>
                 </thead>
@@ -467,7 +467,7 @@ export default function Home() {
                         <td>{row.trade_date}</td>
                         <td>{trendDate(row, trendKey)}</td>
                         <td>{formatTrendValue(value, selectedOption)}</td>
-                        <td>{row.score === null ? "—" : `${row.score} / 100`}</td>
+                        {trendKey !== "score" ? <td>{row.score === null ? "—" : `${row.score} / 100`}</td> : null}
                         <td><span className={`status compact ${row.overall}`}>{LABELS[row.overall] ?? "資料不足"}</span></td>
                       </tr>
                     );
