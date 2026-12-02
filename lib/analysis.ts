@@ -172,3 +172,141 @@ export function countRecentDirections(history: HistoryRow[], limit = 5) {
     bearish: rows.filter((row) => (row.score ?? 0) <= 33).length,
   };
 }
+
+
+export type CorrelationPair = {
+  date: string;
+  signal: number;
+  nextDayReturn: number;
+};
+
+export type CorrelationSummary = {
+  key: string;
+  label: string;
+  count: number;
+  minimumSamples: number;
+  fromDate: string | null;
+  toDate: string | null;
+  coefficient: number | null;
+};
+
+type DatedValues = Map<string, number>;
+
+function valuesByDate(history: HistoryRow[], key: TrendMetricKey): DatedValues {
+  const values: DatedValues = new Map();
+  for (const row of history) {
+    const point = metricValue(row, key);
+    if (point) values.set(point.date, point.value);
+  }
+  return values;
+}
+
+function pearsonCorrelation(pairs: Array<{ x: number; y: number }>): number | null {
+  if (pairs.length < 2) return null;
+
+  const meanX = pairs.reduce((sum, pair) => sum + pair.x, 0) / pairs.length;
+  const meanY = pairs.reduce((sum, pair) => sum + pair.y, 0) / pairs.length;
+  let covariance = 0;
+  let varianceX = 0;
+  let varianceY = 0;
+
+  for (const pair of pairs) {
+    const dx = pair.x - meanX;
+    const dy = pair.y - meanY;
+    covariance += dx * dy;
+    varianceX += dx * dx;
+    varianceY += dy * dy;
+  }
+
+  if (varianceX === 0 || varianceY === 0) return null;
+  return covariance / Math.sqrt(varianceX * varianceY);
+}
+
+/**
+ * Match institutional flow observations and index returns by exact official
+ * source dates. The forward-return relationships pair day-t signals with the
+ * return from index date t to the next available index date.
+ */
+export function analyzeHistoricalRelationships(
+  history: HistoryRow[],
+  minimumSamples = 20,
+): CorrelationSummary[] {
+  const cash = valuesByDate(history, "foreignCashNetShares");
+  const futures = valuesByDate(history, "futuresNetOi");
+  const index = valuesByDate(history, "marketIndex");
+  const indexDates = [...index.keys()].sort((a, b) => a.localeCompare(b));
+
+  const contemporaneousCash: Array<{ date: string; x: number; y: number }> = [];
+  const forwardCash: Array<{ date: string; x: number; y: number }> = [];
+  const forwardFuturesChange: Array<{ date: string; x: number; y: number }> = [];
+
+  for (let i = 1; i < indexDates.length; i += 1) {
+    const previousDate = indexDates[i - 1];
+    const date = indexDates[i];
+    const previousIndex = index.get(previousDate);
+    const currentIndex = index.get(date);
+    if (previousIndex === undefined || currentIndex === undefined || previousIndex === 0) continue;
+
+    const sameDayReturn = ((currentIndex - previousIndex) / previousIndex) * 100;
+    const cashValue = cash.get(date);
+    if (cashValue !== undefined) {
+      contemporaneousCash.push({ date, x: cashValue, y: sameDayReturn });
+    }
+
+    const nextDate = indexDates[i + 1];
+    if (!nextDate) continue;
+    const nextIndex = index.get(nextDate);
+    if (nextIndex === undefined || currentIndex === 0) continue;
+    const nextDayReturn = ((nextIndex - currentIndex) / currentIndex) * 100;
+
+    if (cashValue !== undefined) {
+      forwardCash.push({ date, x: cashValue, y: nextDayReturn });
+    }
+
+    // Require futures observations on both exact adjacent index source dates.
+    // This avoids treating a multi-day gap as a one-day position change.
+    const previousFutures = futures.get(previousDate);
+    const currentFutures = futures.get(date);
+    if (previousFutures !== undefined && currentFutures !== undefined) {
+      forwardFuturesChange.push({
+        date,
+        x: currentFutures - previousFutures,
+        y: nextDayReturn,
+      });
+    }
+  }
+
+  const summaries = [
+    {
+      key: "same-day-cash",
+      label: "外資現貨淨買賣 × 大盤當日報酬",
+      pairs: contemporaneousCash,
+    },
+    {
+      key: "next-day-cash",
+      label: "外資現貨淨買賣 × 大盤下一交易日報酬",
+      pairs: forwardCash,
+    },
+    {
+      key: "next-day-futures-change",
+      label: "台指期淨未平倉變化 × 大盤下一交易日報酬",
+      pairs: forwardFuturesChange,
+    },
+  ];
+
+  return summaries.map((summary) => {
+    const pairs = summary.pairs;
+    const enough = pairs.length >= minimumSamples;
+    return {
+      key: summary.key,
+      label: summary.label,
+      count: pairs.length,
+      minimumSamples,
+      fromDate: pairs[0]?.date ?? null,
+      toDate: pairs[pairs.length - 1]?.date ?? null,
+      coefficient: enough
+        ? pearsonCorrelation(pairs.map((pair) => ({ x: pair.x, y: pair.y })))
+        : null,
+    };
+  });
+}
