@@ -371,7 +371,13 @@ const recoveredQuoteGapBrief = buildStrategyBrief({
     markets:[marketBreadth("上市",800,2,1,1),marketBreadth("上櫃",200,2,1,1)],
   },
   sectors:currentPersistenceSectors,
-  marketFlows:currentPersistenceMarkets.map((market)=>({...market,unmatchedStocks:[]})),
+  marketFlows:currentPersistenceMarkets.map((market)=>({
+    ...market,
+    unmatchedStocks:[],
+    pricedStockCodes:market.market==="上櫃"
+      ? [...market.pricedStockCodes,"6488"]
+      : market.pricedStockCodes,
+  })),
   history:persistenceHistory,
 });
 const recoveredQuoteGap = recoveredQuoteGapBrief.persistence.quoteIssues.find((item)=>item.code==="6488");
