@@ -50,6 +50,7 @@ type HistoryPayload = {
   marginShortBalance?: HistoryMetric;
   marketIndex?: HistoryMetric;
   foreignFlowBreadth?: ForeignFlowBreadth;
+  foreignMarketFlows?: ForeignMarketFlowSnapshot[];
   foreignSectorFlows?: ForeignSectorFlow[];
 };
 
