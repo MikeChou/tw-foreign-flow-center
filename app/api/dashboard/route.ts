@@ -33,6 +33,10 @@ export async function GET() {
         const isFresh = Number.isFinite(savedAt) && ageMs >= 0 && ageMs < 36 * 60 * 60 * 1000;
         const hasStrategyData =
           Boolean(data?.payload?.foreignFlowBreadth) &&
+          Array.isArray(data?.payload?.foreignFlowBreadth?.markets) &&
+          Boolean(data?.payload?.otcForeignCashNetShares) &&
+          Boolean(data?.payload?.combinedForeignCashNetShares) &&
+          Array.isArray(data?.payload?.foreignMarketFlows) &&
           Array.isArray(data?.payload?.topForeignBuys) &&
           Array.isArray(data?.payload?.topForeignSells) &&
           Array.isArray(data?.payload?.foreignSectorFlows);
