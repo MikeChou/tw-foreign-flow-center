@@ -231,7 +231,7 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
           ? "兩市場資料日期未對齊，產業分布先分開觀察"
           : "尚無足夠個股產業資料",
         tone: marketFlows.some((market) => market.stockCount > 0) ? "warning" : "unavailable",
-        confidence: "low",
+        confidence: marketFlows.some((market) => market.stockCount > 0) ? "low" : "unavailable",
         evidence: marketEvidence.length ? marketEvidence : ["尚未取得上市或上櫃個股資料與產業分類。"],
         alternativeExplanations: [
           "單一市場的單日產業排名不等於全市場產業輪動。",
