@@ -310,3 +310,97 @@ export function analyzeHistoricalRelationships(
     };
   });
 }
+
+
+export type AlignedSignalBacktest = {
+  count: number;
+  minimumSamples: number;
+  wins: number;
+  losses: number;
+  unchanged: number;
+  winRate: number | null;
+  averageStrategyReturnPct: number | null;
+  compoundedStrategyReturnPct: number | null;
+  fromDate: string | null;
+  toDate: string | null;
+};
+
+/**
+ * Illustrative in-sample test:
+ * use only same-date cash and futures signals that agree, then score the
+ * next available index observation. A bullish signal is long; a bearish
+ * signal is short. No signal is created for mixed/zero/missing inputs.
+ *
+ * Performance statistics are withheld until the configured sample floor.
+ * This is not a production trading strategy and excludes costs/slippage.
+ */
+export function backtestAlignedCashFuturesSignals(
+  history: HistoryRow[],
+  minimumSamples = 20,
+): AlignedSignalBacktest {
+  const cash = valuesByDate(history, "foreignCashNetShares");
+  const futures = valuesByDate(history, "futuresNetOi");
+  const index = valuesByDate(history, "marketIndex");
+  const indexDates = [...index.keys()].sort((a, b) => a.localeCompare(b));
+
+  let wins = 0;
+  let losses = 0;
+  let unchanged = 0;
+  let strategyReturnTotal = 0;
+  let compounded = 1;
+  const signalDates: string[] = [];
+  let compoundValid = true;
+
+  for (let i = 0; i < indexDates.length - 1; i += 1) {
+    const date = indexDates[i];
+    const nextDate = indexDates[i + 1];
+    const cashValue = cash.get(date);
+    const futuresValue = futures.get(date);
+    const currentIndex = index.get(date);
+    const nextIndex = index.get(nextDate);
+
+    if (
+      cashValue === undefined ||
+      futuresValue === undefined ||
+      currentIndex === undefined ||
+      nextIndex === undefined ||
+      currentIndex === 0
+    ) continue;
+
+    const cashDirection = sign(cashValue);
+    const futuresDirection = sign(futuresValue);
+    if (cashDirection === 0 || cashDirection !== futuresDirection) continue;
+
+    const nextReturn = ((nextIndex - currentIndex) / currentIndex) * 100;
+    const strategyReturn = cashDirection * nextReturn;
+    signalDates.push(date);
+    strategyReturnTotal += strategyReturn;
+
+    if (strategyReturn > 0) wins += 1;
+    else if (strategyReturn < 0) losses += 1;
+    else unchanged += 1;
+
+    const growthFactor = 1 + strategyReturn / 100;
+    if (growthFactor <= 0) compoundValid = false;
+    else if (compoundValid) compounded *= growthFactor;
+  }
+
+  const count = signalDates.length;
+  const evaluable = wins + losses;
+  const enough = count >= minimumSamples;
+
+  return {
+    count,
+    minimumSamples,
+    wins,
+    losses,
+    unchanged,
+    winRate: enough && evaluable > 0 ? wins / evaluable : null,
+    averageStrategyReturnPct: enough && count > 0 ? strategyReturnTotal / count : null,
+    compoundedStrategyReturnPct: enough && count > 0 && compoundValid
+      ? (compounded - 1) * 100
+      : null,
+    fromDate: signalDates[0] ?? null,
+    toDate: signalDates[signalDates.length - 1] ?? null,
+  };
+}
