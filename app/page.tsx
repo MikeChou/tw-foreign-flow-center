@@ -432,7 +432,8 @@ export default function Home() {
               <span>外資個股資料日：{data.foreignFlowBreadth?.asOf ?? "尚未取得"}</span>
               <span>同日成交資料：{data.foreignFlowBreadth?.priceAsOf ?? "尚未配對"}</span>
               <span>已配對價量：{data.foreignFlowBreadth?.pricedStockCount ?? 0} 檔</span>
-              <span>產業分組：{data.foreignSectorFlows?.filter(s => s.industry !== "未分類").length ?? 0} 組</span>
+              <span>已分類產業：{data.foreignFlowBreadth?.industryClassifiedCount ?? 0} 檔</span>
+              <span>產業分組：{data.foreignSectorFlows?.length ?? 0} 組</span>
             </div>
 
             <div className="strategy-card-grid">
