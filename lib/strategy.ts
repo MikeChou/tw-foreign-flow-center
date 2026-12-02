@@ -273,6 +273,9 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
   const topEvidence=topSectors.length
     ? topSectors.map(sector=>`${sector.industry}（${sector.netBuyCount}/${sector.stockCount} 檔淨買超；${hasEstimatedValues ? `估算淨流入 ${Math.round(sector.estimatedNetAmount ?? 0).toLocaleString("zh-TW")} 元` : `淨買超家數較多，買超比 ${formatPct(sector.netBuyRatio)}`}）`)
     : ["目前沒有符合條件的明確淨流入／淨買超產業。"];
+  const weakEvidence=weakSectors.length
+    ? weakSectors.map(sector=>`${sector.industry}（${sector.netSellCount}/${sector.stockCount} 檔淨賣超；${hasEstimatedValues ? `估算淨流出 ${Math.round(Math.abs(sector.estimatedNetAmount ?? 0)).toLocaleString("zh-TW")} 元` : `淨賣超家數較多，買超比 ${formatPct(sector.netBuyRatio)}`}）`)
+    : ["目前沒有符合條件的明確淨流出／淨賣超產業。"];
   return {
     card:{
       id:"rotation",
@@ -287,7 +290,11 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
       tone:topSectors.length>0 && weakSectors.length>0?"warning":weakSectors.length>0?"bearish":"neutral",
       confidence:historicalSectorDays>=5?"medium":"low",
       evidence:[
+        "相對淨流入／買超較多：",
         ...topEvidence,
+        "相對淨流出／賣超較多：",
+        ...weakEvidence,
+        `排名依據：${hasEstimatedValues ? "同日收盤價乘淨買賣股數的估算金額" : "淨買賣超家數廣度；尚未取得足夠的同日價格覆蓋"}。`,
         `可用歷史產業快照：${historicalSectorDays} 日。`,
       ],
       alternativeExplanations:[
