@@ -81,7 +81,7 @@ function normalizeDate(value: unknown): string | null {
   const s = String(value).trim();
   const compact = s.match(/^(\d{4})(\d{2})(\d{2})$/);
   if (compact) return `${compact[1]}-${compact[2]}-${compact[3]}`;
-  if (s.length === 7 && /^\\d+$/.test(s)) {
+  if (s.length === 7 && s.split("").every((ch) => ch >= "0" && ch <= "9")) {
     return `${Number(s.slice(0, 3)) + 1911}-${s.slice(3, 5)}-${s.slice(5, 7)}`;
   }
   const fullYear = s.match(/^(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
