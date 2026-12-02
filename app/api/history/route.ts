@@ -68,6 +68,7 @@ export async function GET() {
             reasonCode: issue.reasonCode,
             reason: issue.reason,
           })),
+          pricedStockCodes: market.pricedStockCodes ?? [],
         }))
       : undefined;
 
