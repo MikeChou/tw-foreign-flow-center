@@ -199,7 +199,7 @@ function industryNameFromSource(rawValue:string, market:MarketName):string {
     : { ...LISTED_INDUSTRY_NAMES, ...TPEX_INDUSTRY_NAMES };
   if (code && dictionary[code]) return canonicalIndustry(dictionary[code]);
   const descriptiveText = code
-    ? raw.slice(2).replace(/^[\\s:：、._-]+/,"").trim()
+    ? raw.slice(2).replace(/^[\s:：、._-]+/,"").trim()
     : raw;
   if (!descriptiveText || !/[一-龥]/.test(descriptiveText)) return "未分類";
   return canonicalIndustry(descriptiveText);
@@ -385,9 +385,9 @@ function parseOtcOpenApiQuotes(raw:any, expectedDate:string):OtcQuoteRows {
 
 function cleanTpexFieldName(value:unknown):string {
   return String(value ?? "")
-    .replace(/<br\\s*\\/?>/gi,"")
+    .replace(/<br\s*\/?>/gi,"")
     .replace(/<[^>]*>/g,"")
-    .replace(/\\s+/g,"")
+    .replace(/\s+/g,"")
     .replace(/（/g,"(")
     .replace(/）/g,")")
     .trim();
