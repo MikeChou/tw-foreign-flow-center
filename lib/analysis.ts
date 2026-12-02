@@ -164,7 +164,7 @@ export function summarizeMetricTrend(
 }
 
 export function countRecentDirections(history: HistoryRow[], limit = 5) {
-  const rows = history.slice(-limit).filter((row) => row.score !== null && Number.isFinite(row.score));
+  const rows = history.filter((row) => row.score !== null && Number.isFinite(row.score)).slice(-limit);
   return {
     count: rows.length,
     bullish: rows.filter((row) => (row.score ?? 0) >= 67).length,
