@@ -3,6 +3,8 @@ import type {
   ForeignMarketFlowSnapshot,
   ForeignSectorFlow,
   ForeignStockFlow,
+  QuoteIssueReason,
+  UnmatchedQuoteStock,
 } from "@/lib/market";
 
 type StrategyMetric = {
@@ -30,6 +32,7 @@ type HistoricalMarketFlow = {
   asOf:string|null;
   topBuys:HistoricalRankedStock[];
   topSells:HistoricalRankedStock[];
+  unmatchedStocks?:UnmatchedQuoteStock[];
 };
 
 export type StrategyHistoryRow = {
@@ -65,6 +68,21 @@ export type RecurringStock = {
   latestObservedDate: string;
 };
 
+export type QuoteIssueHistory = {
+  market: "上市" | "上櫃";
+  code: string;
+  name: string;
+  industry: string;
+  occurrenceDays: number;
+  observedDays: number;
+  firstSeenDate: string;
+  lastSeenDate: string;
+  latestNetShares: number;
+  reasonCode: QuoteIssueReason;
+  reason: string;
+  currentlyUnmatched: boolean;
+};
+
 export type PersistenceResearch = {
   sectorObservedDays: number;
   inflowSectors: PersistentSector[];
@@ -72,6 +90,7 @@ export type PersistenceResearch = {
   marketObservedDays: Array<{ market: "上市" | "上櫃"; observedDays: number }>;
   recurringBuys: RecurringStock[];
   recurringSells: RecurringStock[];
+  quoteIssues: QuoteIssueHistory[];
 };
 
 export type StrategyBrief = {
@@ -116,7 +135,7 @@ function latestFlowSigns(
   }
   return [...bySourceDate.entries()]
     .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
-    .slice(-5)
+    .slice(-20)
     .map(([, value]) => value > 0 ? 1 : value < 0 ? -1 : 0);
 }
 
@@ -309,7 +328,9 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
 
   const eligibleSectors = [...sectors].filter(sector=>sector.stockCount>=2);
   const pricedSectors = eligibleSectors.filter(sector=>sector.estimatedNetAmount!==null);
-  const hasEstimatedValues = pricedSectors.length > 0;
+  // Do not rank one subset by estimated money and silently drop low-coverage
+  // industries. Use estimated amounts only when every eligible sector is comparable.
+  const hasEstimatedValues = eligibleSectors.length > 0 && pricedSectors.length === eligibleSectors.length;
   const rankingBasis = hasEstimatedValues ? "estimated-net-flow" as const : "net-buy-breadth" as const;
   const comparableSectors = hasEstimatedValues ? pricedSectors : eligibleSectors;
   const topSectors = comparableSectors
@@ -328,7 +349,17 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
       ? (a.estimatedNetAmount ?? 0)-(b.estimatedNetAmount ?? 0)
       : a.netBuyRatio-b.netBuyRatio)
     .slice(0,3);
-  const historicalSectorDays=history.filter(row=>Array.isArray(row.payload?.foreignSectorFlows) && row.payload!.foreignSectorFlows!.length>0).length;
+  const historicalSectorDates = new Set(
+    history
+      .filter((row)=>Array.isArray(row.payload?.foreignSectorFlows) && row.payload!.foreignSectorFlows!.length>0)
+      .map((row)=>row.payload?.foreignFlowBreadth?.asOf || row.trade_date)
+      .filter(Boolean)
+  );
+  const historicalSectorDays=historicalSectorDates.size;
+  const marketStockCount=marketFlows.reduce((sum,market)=>sum+market.stockCount,0);
+  const marketPricedCount=marketFlows.reduce((sum,market)=>sum+market.pricedStockCount,0);
+  const quoteCoverage=marketStockCount>0?marketPricedCount/marketStockCount:null;
+  const quoteCoverageReady=quoteCoverage!==null && quoteCoverage>=0.98;
 
   const topEvidence=topSectors.length
     ? topSectors.map(sector=>`${sector.industry}（${sector.netBuyCount}/${sector.stockCount} 檔淨買超；${hasEstimatedValues ? `估算淨流入 ${Math.round(sector.estimatedNetAmount ?? 0).toLocaleString("zh-TW")} 元` : `淨買超家數較多，買超比 ${formatPct(sector.netBuyRatio)}`}）`)
@@ -348,14 +379,17 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
             ? (hasEstimatedValues ? "多數可估算產業呈淨流出" : "部分產業淨賣超家數較多")
             : "產業買賣分布尚未形成明確方向",
       tone:topSectors.length>0 && weakSectors.length>0?"warning":weakSectors.length>0?"bearish":"neutral",
-      confidence:historicalSectorDays>=5?"medium":"low",
+      confidence:historicalSectorDays>=5 && quoteCoverageReady?"medium":"low",
       evidence:[
         "相對淨流入／買超較多：",
         ...topEvidence,
         "相對淨流出／賣超較多：",
         ...weakEvidence,
         `排名依據：${hasEstimatedValues ? "同日收盤價乘淨買賣股數的估算金額" : "淨買賣超家數廣度；尚未取得足夠的同日價格覆蓋"}。`,
-        `可用歷史產業快照：${historicalSectorDays} 日。`,
+        `可用歷史產業快照：${historicalSectorDays} 個不同資料日。`,
+        quoteCoverage===null
+          ? "目前沒有可計算的價量配對覆蓋率。"
+          : `上市＋上櫃同日價量配對：${marketPricedCount}/${marketStockCount} 檔（${(quoteCoverage*100).toFixed(2)}%）。`,
       ],
       alternativeExplanations:[
         "單日產業排名可能受大型股或單一事件左右，不等於資金已持續轉入該產業。",
@@ -518,6 +552,79 @@ function buildPersistenceResearch(input:{
     .sort((a,b)=>b.sellAppearances-a.sellAppearances || a.buyAppearances-b.buyAppearances)
     .slice(0,10);
 
+  // Track per-stock quote gaps over distinct source dates, separately by market.
+  // An issue is considered current only when it is present in the latest observed
+  // snapshot for that market; absence on a later snapshot means it has recovered.
+  const latestMarketDate = new Map<"上市"|"上櫃",string>();
+  const quoteIssueStats = new Map<string,{
+    market:"上市"|"上櫃";
+    code:string;
+    name:string;
+    industry:string;
+    seenDates:Set<string>;
+    firstSeenDate:string;
+    lastSeenDate:string;
+    latestNetShares:number;
+    reasonCode:QuoteIssueReason;
+    reason:string;
+  }>();
+  for (const market of ["上市","上櫃"] as const) {
+    const byDate=marketDateRows.get(market) ?? new Map<string,HistoricalMarketFlow>();
+    const dates=[...byDate.keys()].sort((a,b)=>a.localeCompare(b)).slice(-20);
+    if (dates.length) latestMarketDate.set(market,dates[dates.length-1]);
+    for (const date of dates) {
+      const snapshot=byDate.get(date);
+      for (const issue of snapshot?.unmatchedStocks ?? []) {
+        const key=market+":"+issue.code;
+        const stat=quoteIssueStats.get(key) ?? {
+          market,
+          code:issue.code,
+          name:issue.name,
+          industry:issue.industry,
+          seenDates:new Set<string>(),
+          firstSeenDate:date,
+          lastSeenDate:date,
+          latestNetShares:issue.netShares,
+          reasonCode:issue.reasonCode,
+          reason:issue.reason,
+        };
+        stat.seenDates.add(date);
+        if (date<stat.firstSeenDate) stat.firstSeenDate=date;
+        if (date>=stat.lastSeenDate) {
+          stat.lastSeenDate=date;
+          stat.latestNetShares=issue.netShares;
+          stat.name=issue.name;
+          stat.industry=issue.industry;
+          stat.reasonCode=issue.reasonCode;
+          stat.reason=issue.reason;
+        }
+        quoteIssueStats.set(key,stat);
+      }
+    }
+  }
+  const quoteIssues:QuoteIssueHistory[]=[...quoteIssueStats.values()].map((item)=>{
+    const observedDays=marketObservedDays.find((entry)=>entry.market===item.market)?.observedDays ?? 0;
+    return {
+      market:item.market,
+      code:item.code,
+      name:item.name,
+      industry:item.industry,
+      occurrenceDays:item.seenDates.size,
+      observedDays,
+      firstSeenDate:item.firstSeenDate,
+      lastSeenDate:item.lastSeenDate,
+      latestNetShares:item.latestNetShares,
+      reasonCode:item.reasonCode,
+      reason:item.reason,
+      currentlyUnmatched:latestMarketDate.get(item.market)===item.lastSeenDate,
+    };
+  }).sort((a,b)=>
+    Number(b.currentlyUnmatched)-Number(a.currentlyUnmatched)
+    || b.occurrenceDays-a.occurrenceDays
+    || b.lastSeenDate.localeCompare(a.lastSeenDate)
+    || a.code.localeCompare(b.code)
+  ).slice(0,30);
+
   return {
     sectorObservedDays: sectorDates.length,
     inflowSectors: inflowSectors.slice(0,10),
@@ -525,6 +632,7 @@ function buildPersistenceResearch(input:{
     marketObservedDays,
     recurringBuys,
     recurringSells,
+    quoteIssues,
   };
 }
 
