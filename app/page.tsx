@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, ExternalLink, RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
 import {
   analyzeCashFuturesAlignment,
+  analyzeHistoricalRelationships,
   countRecentDirections,
   summarizeMetricTrend,
 } from "@/lib/analysis";
@@ -202,6 +203,18 @@ function sampleRangeText(summary: { count: number; required: number; fromDate: s
   return `${summary.count}/${summary.required} 筆有效資料｜${dates}`;
 }
 
+function correlationText(summary: { count: number; minimumSamples: number; coefficient: number | null }) {
+  if (summary.count < summary.minimumSamples) {
+    return `尚需 ${summary.minimumSamples - summary.count} 組有效配對，達到門檻後才顯示相關係數。`;
+  }
+  if (summary.coefficient === null) {
+    return "樣本數已達門檻，但資料沒有足夠變異，無法計算相關係數。";
+  }
+  if (summary.coefficient > 0) return "正相關：兩項數值在樣本中傾向同方向變動；不代表因果關係。";
+  if (summary.coefficient < 0) return "負相關：兩項數值在樣本中傾向反方向變動；不代表因果關係。";
+  return "線性相關接近零；仍可能存在非線性或其他時間關係。";
+}
+
 function MetricCard({ title, m, desc }: { title: string; m: Metric; desc: string }) {
   return (
     <div className="metric">
@@ -298,6 +311,10 @@ export default function Home() {
   const lendingMomentum = summarizeMetricTrend(history, "securitiesLendingSellBalance", 5);
   const marginMomentum = summarizeMetricTrend(history, "marginShortBalance", 5);
   const indexMomentum = summarizeMetricTrend(history, "marketIndex", 5);
+  const historicalRelationships = useMemo(
+    () => analyzeHistoricalRelationships(history, 20),
+    [history],
+  );
 
   return (
     <main className="wrap">
@@ -312,7 +329,7 @@ export default function Home() {
         </div>
         <button className="refresh" onClick={refreshAll} disabled={loading}>
           <RefreshCw size={14} style={{ verticalAlign: "middle", marginRight: 7 }} />
-          {loading ? "更新中…" : "重新取得資料"}
+          {loading ? "更新中…" : "重新整理畫面"}
         </button>
       </header>
 
@@ -333,7 +350,7 @@ export default function Home() {
             <div className="panel">
               <h2>資料狀態</h2>
               <div className="reason">最新交易日：{data.tradeDate ?? "尚未確認"}</div>
-              <div className="reason">頁面取得時間：{new Date(data.fetchedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" })}（台北時間）</div>
+              <div className="reason">資料擷取時間：{new Date(data.fetchedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" })}（台北時間）</div>
               <div className="reason">資料來源：{data.dataOrigin ?? "官方資料查詢"}；{data.dataOrigin === "歷史資料庫快照" ? "目前顯示最近一次成功存檔的市場資料。" : "目前使用交易所公開來源即時查詢；歷史存檔將持續累積。"}</div>
             </div>
           </section>
@@ -599,6 +616,52 @@ export default function Home() {
             <div className="analytics-note">
               <strong>模型使用原則</strong>
               <span>此階段是可解釋的描述性分析，不是價格預測模型。五筆資料不足以進行可靠的統計推論；必須持續累積樣本，之後才評估 20 日動能、相關性與歷史回測。</span>
+            </div>
+          </section>
+
+          <section className="section panel relationship-panel">
+            <div className="relationship-heading">
+              <div>
+                <div className="eyebrow">HISTORICAL RELATIONSHIP STUDY</div>
+                <h2 className="trend-title">歷史籌碼 × 大盤報酬關聯</h2>
+                <div className="muted">依官方來源資料日期配對，觀察籌碼與指數報酬是否具有線性關聯。</div>
+              </div>
+              <div className="history-count">
+                <strong>{history.length}</strong>
+                <span>筆快照</span>
+              </div>
+            </div>
+
+            <div className="relationship-method">
+              <strong>配對規則</strong>
+              <span>現貨與期貨訊號必須按相同來源日期配對；當日報酬使用指數前一筆資料日比較，下一交易日報酬使用訊號日之後的下一筆指數資料日。期貨變化只在相鄰指數資料日均有期貨數值時才納入。</span>
+            </div>
+
+            <div className="correlation-grid">
+              {historicalRelationships.map((relationship) => (
+                <article className="correlation-card" key={relationship.key}>
+                  <div className="correlation-card-title">{relationship.label}</div>
+                  <div className="correlation-main">
+                    <strong className={relationship.coefficient === null ? "" : relationship.coefficient > 0 ? "correlation-positive" : relationship.coefficient < 0 ? "correlation-negative" : ""}>
+                      {relationship.coefficient === null
+                        ? "待累積樣本"
+                        : `r = ${relationship.coefficient.toFixed(3)}`}
+                    </strong>
+                    <span>{relationship.count} / {relationship.minimumSamples} 組</span>
+                  </div>
+                  <div className="correlation-dates">
+                    {relationship.fromDate
+                      ? `${relationship.fromDate} 至 ${relationship.toDate}`
+                      : "尚無有效日期配對"}
+                  </div>
+                  <p>{correlationText(relationship)}</p>
+                </article>
+              ))}
+            </div>
+
+            <div className="relationship-warning">
+              <strong>重要限制</strong>
+              <span>至少 20 組配對才顯示 Pearson 相關係數；20 組僅是初步探索門檻，不代表統計結論可靠。相關不等於因果，也不代表可據此預測下一交易日漲跌。後續會隨樣本累積再評估更長期間、顯著性與樣本外回測。</span>
             </div>
           </section>
 
