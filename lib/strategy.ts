@@ -435,18 +435,18 @@ function buildPersistenceResearch(input:{
 
   // For stock continuity, rank-list appearances are counted by distinct source date
   // and separately by market. Absence from the top 100 does not mean no trading occurred.
-  const marketDateRows = new Map<"上市"|"上櫃", Map<string, ForeignMarketFlowSnapshot>>();
+  const marketDateRows = new Map<"上市"|"上櫃", Map<string, HistoricalMarketFlow>>();
   for (const row of input.history) {
     for (const market of row.payload?.foreignMarketFlows ?? []) {
       if (!market.asOf) continue;
-      const byDate = marketDateRows.get(market.market) ?? new Map<string, ForeignMarketFlowSnapshot>();
+      const byDate = marketDateRows.get(market.market) ?? new Map<string, HistoricalMarketFlow>();
       byDate.set(market.asOf, market);
       marketDateRows.set(market.market, byDate);
     }
   }
   for (const market of input.currentMarkets) {
     if (!market.asOf) continue;
-    const byDate = marketDateRows.get(market.market) ?? new Map<string, ForeignMarketFlowSnapshot>();
+    const byDate = marketDateRows.get(market.market) ?? new Map<string, HistoricalMarketFlow>();
     byDate.set(market.asOf, market);
     marketDateRows.set(market.market, byDate);
   }
