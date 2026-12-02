@@ -543,8 +543,8 @@ export default function Home() {
             {data.foreignFlowBreadth?.asOf && (strategyBrief?.topSectors.length || strategyBrief?.weakSectors.length) ? (
               <div className="strategy-detail-grid">
                 <article className="strategy-detail-card">
-                  <h3>上市＋上櫃資金相對集中產業</h3>
-                  <p className="muted">只在兩市場資料日期相同時合併。估算金額並非外資實際成交金額。</p>
+                  <h3>{strategyBrief?.sectorRankingBasis === "estimated-net-flow" ? "上市＋上櫃估算淨流入產業" : "上市＋上櫃淨買超家數較多產業"}</h3>
+                  <p className="muted">{strategyBrief?.sectorRankingBasis === "estimated-net-flow" ? "以同日收盤價乘外資淨買賣股數估算；不是外資實際成交金額。" : "目前沒有足夠的同日價格覆蓋，改用淨買超家數廣度排序，不解讀為資金金額。"}</p>
                   {(strategyBrief?.topSectors ?? []).slice(0,5).map(sector=>(
                     <div className="sector-row" key={sector.industry}>
                       <strong>{sector.industry}</strong>
@@ -555,8 +555,8 @@ export default function Home() {
                   {!(strategyBrief?.topSectors.length) ? <div className="muted">目前沒有可排序的淨流入產業。</div> : null}
                 </article>
                 <article className="strategy-detail-card">
-                  <h3>上市＋上櫃資金相對流出產業</h3>
-                  <p className="muted">單日產業分布是觀察起點，須累積多日才可辨識輪動。</p>
+                  <h3>{strategyBrief?.sectorRankingBasis === "estimated-net-flow" ? "上市＋上櫃估算淨流出產業" : "上市＋上櫃淨賣超家數較多產業"}</h3>
+                  <p className="muted">單日產業分布是觀察起點，須累積多日才可辨識輪動；估算金額不等於實際成交金額。</p>
                   {(strategyBrief?.weakSectors ?? []).slice(0,5).map(sector=>(
                     <div className="sector-row" key={sector.industry}>
                       <strong>{sector.industry}</strong>
