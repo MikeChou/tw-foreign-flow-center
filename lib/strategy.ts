@@ -33,6 +33,7 @@ type HistoricalMarketFlow = {
   topBuys:HistoricalRankedStock[];
   topSells:HistoricalRankedStock[];
   unmatchedStocks?:UnmatchedQuoteStock[];
+  pricedStockCodes?:string[];
 };
 
 export type StrategyHistoryRow = {
@@ -81,6 +82,7 @@ export type QuoteIssueHistory = {
   reasonCode: QuoteIssueReason;
   reason: string;
   currentlyUnmatched: boolean;
+  resolutionStatus: "still-unmatched" | "recovered" | "not-observed";
 };
 
 export type PersistenceResearch = {
@@ -552,9 +554,9 @@ function buildPersistenceResearch(input:{
     .sort((a,b)=>b.sellAppearances-a.sellAppearances || a.buyAppearances-b.buyAppearances)
     .slice(0,10);
 
-  // Track per-stock quote gaps over distinct source dates, separately by market.
-  // An issue is considered current only when it is present in the latest observed
-  // snapshot for that market; absence on a later snapshot means it has recovered.
+  // Track quote gaps over distinct source dates. A gap is only marked recovered
+  // when a later snapshot explicitly lists the code among successfully priced stocks.
+  // Absence from both the missing list and matched-code list is not enough evidence.
   const latestMarketDate = new Map<"上市"|"上櫃",string>();
   const quoteIssueStats = new Map<string,{
     market:"上市"|"上櫃";
@@ -604,6 +606,12 @@ function buildPersistenceResearch(input:{
   }
   const quoteIssues:QuoteIssueHistory[]=[...quoteIssueStats.values()].map((item)=>{
     const observedDays=marketObservedDays.find((entry)=>entry.market===item.market)?.observedDays ?? 0;
+    const latestDate=latestMarketDate.get(item.market);
+    const latestSnapshot=latestDate
+      ? marketDateRows.get(item.market)?.get(latestDate)
+      : undefined;
+    const currentlyUnmatched=(latestSnapshot?.unmatchedStocks ?? []).some((issue)=>issue.code===item.code);
+    const confirmedRecovered=(latestSnapshot?.pricedStockCodes ?? []).includes(item.code);
     return {
       market:item.market,
       code:item.code,
@@ -616,7 +624,12 @@ function buildPersistenceResearch(input:{
       latestNetShares:item.latestNetShares,
       reasonCode:item.reasonCode,
       reason:item.reason,
-      currentlyUnmatched:latestMarketDate.get(item.market)===item.lastSeenDate,
+      currentlyUnmatched,
+      resolutionStatus:currentlyUnmatched
+        ? "still-unmatched"
+        : confirmedRecovered
+          ? "recovered"
+          : "not-observed",
     };
   }).sort((a,b)=>
     Number(b.currentlyUnmatched)-Number(a.currentlyUnmatched)
