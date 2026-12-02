@@ -178,6 +178,7 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   const otc = matching.foreignMarketFlows.find((market) => market.market === "上櫃");
   assert.ok(listed);
   assert.ok(otc);
+  console.log("OTC quote diagnostic:", otc.quoteSourceAsOf, otc.quoteStatus, otc.pricedStockCount, otc.quoteDiagnostic);
   assert.equal(listed.stockCount, 2);
   assert.equal(otc.stockCount, 2);
   assert.equal(listed.netShares, 800);
