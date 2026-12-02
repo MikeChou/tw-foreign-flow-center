@@ -471,23 +471,36 @@ export default function Home() {
                 <div className="muted">不是只看買超或賣超，而是檢查方向性布局、避險對沖與產業／個股選擇的證據。</div>
               </div>
               <div className="history-count">
-                <strong>{data.foreignFlowBreadth?.stockCount ?? 0}</strong>
-                <span>檔個股樣本</span>
+                <strong>{data.foreignFlowBreadth?.asOf
+                  ? data.foreignFlowBreadth.stockCount.toLocaleString("zh-TW")
+                  : "—"}</strong>
+                <span>{data.foreignFlowBreadth?.asOf ? "檔跨市場合併樣本" : "跨市場合併未成立"}</span>
               </div>
             </div>
 
             <div className="strategy-coverage">
-              {(data.foreignMarketFlows ?? []).map((market) => (
-                <span key={market.market}>
-                  {market.market}｜外資資料日 {market.asOf ?? "未取得"}｜行情來源日 {market.quoteSourceAsOf ?? "未取得"}｜{market.stockCount} 檔個股｜淨買 {market.netBuyStocks}／淨賣 {market.netSellStocks}｜價量配對 {market.pricedStockCount} 檔
-                  ｜{market.quoteStatus === "matched" ? "行情配對成功"
-                    : market.quoteStatus === "date-mismatch" ? "行情日期不同，暫不配對"
+              {(data.foreignMarketFlows ?? []).map((market) => {
+                const flowStatus = market.flowStatus
+                  ?? (!market.asOf && market.stockCount === 0 ? "unavailable" : market.stockCount === 0 ? "empty" : "available");
+                const flowSummary = flowStatus === "unavailable"
+                  ? "官方外資資料來源不可用（不是 0 檔）"
+                  : flowStatus === "empty"
+                    ? "來源已回應，但沒有有效普通股資料"
+                    : `${market.stockCount} 檔個股｜淨買 ${market.netBuyStocks}／淨賣 ${market.netSellStocks}`;
+                const quoteSummary = flowStatus !== "available"
+                  ? "尚無可供配對的個股資料"
+                  : market.quoteStatus === "matched" ? `價量配對 ${market.pricedStockCount} 檔｜行情配對成功`
+                    : market.quoteStatus === "date-mismatch" ? `價量配對 ${market.pricedStockCount} 檔｜行情日期不同，暫不配對`
                     : market.quoteStatus === "no-valid-price-rows" ? "日期相同但未解析到行情列"
-                    : market.quoteStatus === "partial-coverage" ? "行情配對未達八成"
-                    : "行情來源暫不可用"}
-                  {market.quoteDiagnostic ? `｜${market.quoteDiagnostic}` : ""}
-                </span>
-              ))}
+                    : market.quoteStatus === "partial-coverage" ? `價量配對 ${market.pricedStockCount} 檔｜行情配對未達八成`
+                    : "行情來源暫不可用";
+                return (
+                  <span key={market.market}>
+                    {market.market}｜外資資料日 {market.asOf ?? "未取得"}｜行情來源日 {market.quoteSourceAsOf ?? "未取得"}｜{flowSummary}｜{quoteSummary}
+                    {market.quoteDiagnostic ? `｜${market.quoteDiagnostic}` : ""}
+                  </span>
+                );
+              })}
               <span>
                 跨市場合併：{data.foreignFlowBreadth?.asOf ? data.foreignFlowBreadth.asOf : "兩市場日期尚未對齊，分開分析"}
               </span>
@@ -516,6 +529,12 @@ export default function Home() {
               {(data.foreignMarketFlows ?? []).map((market) => (
                 <article className="strategy-detail-card" key={market.market}>
                   <h3>{market.market}｜{market.asOf ?? "資料日期未取得"} 個股選擇</h3>
+                  {market.flowStatus === "unavailable" || (!market.asOf && market.stockCount === 0) ? (
+                    <p className="muted">官方外資資料來源未取得；本市場暫不建立個股排名。這不代表 0 檔，也不代表沒有交易。</p>
+                  ) : market.flowStatus === "empty" || market.stockCount === 0 ? (
+                    <p className="muted">官方來源已有回應，但目前沒有有效普通股資料，因此不建立買賣排行。</p>
+                  ) : (
+                  <>
                   <p className="muted">依各市場當日外資淨買賣超排序。估算金額只有在成交行情與法人資料同日且覆蓋率足夠時才提供。</p>
                   <div className="market-stock-columns">
                     <div>
@@ -555,6 +574,8 @@ export default function Home() {
                       </div>
                     </div>
                   </div>
+                  </>
+                  )}
                 </article>
               ))}
               {!(data.foreignMarketFlows?.length) ? <div className="muted">上市或上櫃個股資料尚未取得。</div> : null}
@@ -592,7 +613,11 @@ export default function Home() {
                 {(data.foreignMarketFlows ?? []).map((market) => (
                   <article className="strategy-detail-card" key={market.market}>
                     <h3>{market.market}｜產業分布（{market.asOf ?? "資料日期未取得"}）</h3>
-                    <p className="muted">兩市場日期未對齊時，先分開呈現，不做跨市場加總。</p>
+                    <p className="muted">{market.flowStatus === "unavailable"
+                      ? "官方外資資料來源未取得，暫不計算此市場產業分布。"
+                      : market.flowStatus === "empty"
+                        ? "來源已有回應，但沒有有效普通股資料。"
+                        : "兩市場日期未對齊時，先分開呈現，不做跨市場加總。"}</p>
                     {(market.sectors ?? []).slice(0,8).map(sector=>(
                       <div className="sector-row" key={sector.industry}>
                         <strong>{sector.industry}</strong>
@@ -600,7 +625,7 @@ export default function Home() {
                         <small>{sector.netBuyCount} 檔淨買超／{sector.netSellCount} 檔淨賣超｜價量配對 {sector.pricedStockCount}/{sector.stockCount}</small>
                       </div>
                     ))}
-                    {!market.sectors.length ? <div className="muted">尚無有效產業分類資料。</div> : null}
+                    {!market.sectors.length && market.flowStatus === "available" ? <div className="muted">尚無有效產業分類資料。</div> : null}
                   </article>
                 ))}
               </div>
