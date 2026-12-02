@@ -429,12 +429,13 @@ function parseOtcAfterTradingQuotes(raw:any, expectedDate:string):OtcQuoteRows {
     if (volume!==null && close!==null) rows.set(code,{volume,close,changePct});
   }
   if (rows.size===0) throw new Error("官網日期行情已回應，但沒有成功解析普通股價量欄位");
-  return {asOf,rows,diagnostic:"已使用櫃買中心官網指定日期行情備援（afterTrading/otc，type=EW）"};
+  return {asOf,rows,diagnostic:"行情來源：櫃買中心官網指定日期資料（afterTrading/otc，type=EW）"};
 }
 
 async function getLatestOtcMarketRows(expectedDate:string): Promise<OtcQuoteRows> {
   const failures:string[]=[];
   const dateParameter=expectedDate.replace(/-/g,"/");
+  let observedDate:string|null=null;
 
   const legacyUrl = new URL(TPEX_AFTER_TRADING_OTC);
   legacyUrl.searchParams.set("date",dateParameter);
@@ -442,6 +443,7 @@ async function getLatestOtcMarketRows(expectedDate:string): Promise<OtcQuoteRows
   legacyUrl.searchParams.set("response","json");
   try {
     const raw=await getTpexJson(legacyUrl.toString(),5500);
+    observedDate=normalizeDate(raw?.date ?? raw?.Date ?? expectedDate);
     return parseOtcAfterTradingQuotes(raw,expectedDate);
   } catch (error:unknown) {
     failures.push(`官網日期行情：${error instanceof Error ? error.message : "未知錯誤"}`);
@@ -453,6 +455,11 @@ async function getLatestOtcMarketRows(expectedDate:string): Promise<OtcQuoteRows
   ] as const) {
     try {
       const raw=await getTpexJson(url,4500);
+      if (Array.isArray(raw) && raw.length) {
+        const firstDateRow=raw.find((row:any)=>objectValue(row,["Date","日期"])!==undefined);
+        const sourceDate=normalizeDate(firstDateRow?objectValue(firstDateRow,["Date","日期"]):null);
+        if (sourceDate) observedDate=sourceDate;
+      }
       const parsed=parseOtcOpenApiQuotes(raw,expectedDate);
       parsed.diagnostic=`官網日期行情不可用（${failures[0]}）；已使用櫃買中心 OpenAPI ${label} 備援`;
       return parsed;
@@ -463,7 +470,7 @@ async function getLatestOtcMarketRows(expectedDate:string): Promise<OtcQuoteRows
 
   const diagnostic=failures.join("；");
   console.warn("[market] TPEx quote enrichment unavailable.",diagnostic);
-  return {asOf:null,rows:new Map(),diagnostic};
+  return {asOf:observedDate,rows:new Map(),diagnostic};
 }
 
 async function getLatestStockMarketRows(expectedDate:string): Promise<{
