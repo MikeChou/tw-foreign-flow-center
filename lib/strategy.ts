@@ -54,13 +54,29 @@ function confidenceForContinuity(signs: number[]): StrategyConfidence {
   return "low";
 }
 
-function latestFlowSigns(history: StrategyHistoryRow[], currentValue: number | null): number[] {
-  const values = history
-    .map((row) => row.payload?.combinedForeignCashNetShares?.value)
-    .filter((value): value is number => typeof value === "number" && Number.isFinite(value))
-    .slice(-4);
-  if (currentValue !== null && Number.isFinite(currentValue)) values.push(currentValue);
-  return values.map((value) => value > 0 ? 1 : value < 0 ? -1 : 0);
+function latestFlowSigns(
+  history: StrategyHistoryRow[],
+  currentValue: number | null,
+  currentDate: string | null,
+): number[] {
+  // Use each official source date once. A live dashboard snapshot may also
+  // already exist in Supabase history; the current value replaces that date.
+  const bySourceDate = new Map<string, number>();
+  for (const row of history) {
+    const metric = row.payload?.combinedForeignCashNetShares;
+    const value = metric?.value;
+    const date = metric?.asOf || row.trade_date;
+    if (typeof value === "number" && Number.isFinite(value) && date) {
+      bySourceDate.set(date, value);
+    }
+  }
+  if (currentValue !== null && Number.isFinite(currentValue) && currentDate) {
+    bySourceDate.set(currentDate, currentValue);
+  }
+  return [...bySourceDate.entries()]
+    .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+    .slice(-5)
+    .map(([, value]) => value > 0 ? 1 : value < 0 ? -1 : 0);
 }
 
 function formatPct(value: number | null, digits = 1) {
@@ -98,7 +114,7 @@ function directionalCard(
 
   const buyRatio = breadth.netBuyRatio;
   const sellRatio = breadth.netSellRatio;
-  const signs = latestFlowSigns(history, value);
+  const signs = latestFlowSigns(history, value, cash.asOf);
   const confidence = confidenceForContinuity(signs);
   const netLabel = value > 0 ? "全體外陸資淨買超" : value < 0 ? "全體外陸資淨賣超" : "全體外陸資接近平衡";
   let headline = "個股分化，較像選擇性布局";
