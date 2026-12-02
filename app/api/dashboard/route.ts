@@ -6,7 +6,10 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  // Use the server-only key for both cron writes and dashboard snapshot reads.
+  // Never expose this key to the browser.
+  const key = process.env.SUPABASE_SECRET_KEY;
+
   if (url && key) {
     try {
       const supabase = createClient(url, key, { auth: { persistSession: false } });
@@ -16,18 +19,38 @@ export async function GET() {
         .order("trade_date", { ascending: false })
         .limit(1)
         .maybeSingle();
-      if (!error && data?.payload) {
+
+      if (error) {
+        console.error("[dashboard] Snapshot read failed; falling back to official live sources.", {
+          message: error.message,
+          code: error.code,
+          details: error.details,
+          hint: error.hint,
+        });
+      } else if (data?.payload) {
         const savedAt = Date.parse(data.payload.fetchedAt ?? "");
-        const isFresh = Number.isFinite(savedAt) && Date.now() - savedAt < 36 * 60 * 60 * 1000;
+        const ageMs = Date.now() - savedAt;
+        const isFresh = Number.isFinite(savedAt) && ageMs >= 0 && ageMs < 36 * 60 * 60 * 1000;
         if (isFresh) {
-          return NextResponse.json({ ...data.payload, dataOrigin: "歷史資料庫快照" }, { headers: { "Cache-Control": "no-store", "X-Dashboard-Source": "supabase" } });
+          return NextResponse.json(
+            { ...data.payload, dataOrigin: "歷史資料庫快照" },
+            { headers: { "Cache-Control": "no-store", "X-Dashboard-Source": "supabase" } }
+          );
         }
       }
-    } catch { /* Fall back to official live sources when history is not configured yet. */ }
+    } catch (error: unknown) {
+      console.error("[dashboard] Unexpected snapshot read error; falling back to official live sources.", {
+        message: error instanceof Error ? error.message : "Unknown error",
+      });
+    }
   }
+
   try {
     const data = await buildSnapshot();
-    return NextResponse.json({ ...data, dataOrigin: "即時官方資料" }, { headers: { "Cache-Control": "no-store", "X-Dashboard-Source": "live" } });
+    return NextResponse.json(
+      { ...data, dataOrigin: "即時官方資料" },
+      { headers: { "Cache-Control": "no-store", "X-Dashboard-Source": "live" } }
+    );
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : "資料取得失敗";
     return NextResponse.json({ error: message }, { status: 502 });
