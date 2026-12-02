@@ -5,6 +5,7 @@ import { Activity, ExternalLink, RefreshCw, TrendingDown, TrendingUp } from "luc
 import {
   analyzeCashFuturesAlignment,
   analyzeHistoricalRelationships,
+  backtestAlignedCashFuturesSignals,
   countRecentDirections,
   summarizeMetricTrend,
 } from "@/lib/analysis";
@@ -313,6 +314,21 @@ export default function Home() {
   const indexMomentum = summarizeMetricTrend(history, "marketIndex", 5);
   const historicalRelationships = useMemo(
     () => analyzeHistoricalRelationships(history, 20),
+    [history],
+  );
+  const rollingResearch = useMemo(
+    () => [20, 60].map((days) => ({
+      days,
+      cash: summarizeMetricTrend(history, "foreignCashNetShares", days),
+      futures: summarizeMetricTrend(history, "futuresNetOi", days),
+      lending: summarizeMetricTrend(history, "securitiesLendingSellBalance", days),
+      margin: summarizeMetricTrend(history, "marginShortBalance", days),
+      index: summarizeMetricTrend(history, "marketIndex", days),
+    })),
+    [history],
+  );
+  const signalBacktest = useMemo(
+    () => backtestAlignedCashFuturesSignals(history, 20),
     [history],
   );
 
@@ -662,6 +678,98 @@ export default function Home() {
             <div className="relationship-warning">
               <strong>重要限制</strong>
               <span>至少 20 組配對才顯示 Pearson 相關係數；20 組僅是初步探索門檻，不代表統計結論可靠。相關不等於因果，也不代表可據此預測下一交易日漲跌。後續會隨樣本累積再評估更長期間、顯著性與樣本外回測。</span>
+            </div>
+          </section>
+
+          <section className="section panel rolling-research-panel">
+            <div className="relationship-heading">
+              <div>
+                <div className="eyebrow">20 / 60 OBSERVATION WINDOWS</div>
+                <h2 className="trend-title">20 日與 60 日籌碼研究</h2>
+                <div className="muted">以各指標最近 20／60 筆有效來源日期觀察累計流量與部位變化；缺值不補造。</div>
+              </div>
+            </div>
+
+            <div className="rolling-window-grid">
+              {rollingResearch.map((window) => (
+                <article className="rolling-window-card" key={window.days}>
+                  <div className="rolling-window-title">
+                    <strong>{window.days} 日觀察窗</strong>
+                    <span>依指標各自資料日期去重</span>
+                  </div>
+                  <div className="rolling-metrics">
+                    <div className="rolling-metric">
+                      <span>外資現貨累計淨買賣</span>
+                      <strong>{signedValue(window.cash.total, 100000000, 2, "億股")}</strong>
+                      <small>{sampleRangeText(window.cash)}</small>
+                    </div>
+                    <div className="rolling-metric">
+                      <span>台指期淨未平倉首末差</span>
+                      <strong>{signedValue(window.futures.change, 1, 0, "口")}</strong>
+                      <small>{sampleRangeText(window.futures)}</small>
+                    </div>
+                    <div className="rolling-metric">
+                      <span>借券賣出餘額首末差</span>
+                      <strong>{signedValue(window.lending.change, 100000000, 2, "億股")}</strong>
+                      <small>{sampleRangeText(window.lending)}</small>
+                    </div>
+                    <div className="rolling-metric">
+                      <span>融券餘額首末差</span>
+                      <strong>{signedValue(window.margin.change, 1, 0, "張")}</strong>
+                      <small>{sampleRangeText(window.margin)}</small>
+                    </div>
+                    <div className="rolling-metric">
+                      <span>加權指數區間報酬</span>
+                      <strong>{window.index.percentChange === null
+                        ? "尚待更多資料"
+                        : `${window.index.percentChange > 0 ? "+" : ""}${window.index.percentChange.toFixed(2)}%`}</strong>
+                      <small>{sampleRangeText(window.index)}</small>
+                    </div>
+                  </div>
+                  <div className="rolling-window-footnote">
+                    現貨為區間淨買賣累計；其餘部位數值為觀察窗首末差。各指標樣本數可能不同。
+                  </div>
+                </article>
+              ))}
+            </div>
+
+            <div className="backtest-panel">
+              <div className="backtest-heading">
+                <div>
+                  <span className="momentum-label">SIMPLE HISTORICAL SIMULATION</span>
+                  <h3>現貨與期貨同向訊號：下一筆指數資料日檢驗</h3>
+                </div>
+                <span className="backtest-sample">{signalBacktest.count} / {signalBacktest.minimumSamples} 組</span>
+              </div>
+              <p className="muted">僅在現貨與期貨於同一來源日期均為非零且方向一致時建立訊號；偏多視為做多、偏空視為做空，再以該日期之後下一筆指數資料日報酬評估。</p>
+              <div className="backtest-metrics">
+                <div>
+                  <span>方向命中率</span>
+                  <strong>{signalBacktest.winRate === null ? "尚待累積樣本" : `${(signalBacktest.winRate * 100).toFixed(1)}%`}</strong>
+                </div>
+                <div>
+                  <span>平均策略方向報酬</span>
+                  <strong>{signalBacktest.averageStrategyReturnPct === null
+                    ? "尚待累積樣本"
+                    : `${signalBacktest.averageStrategyReturnPct > 0 ? "+" : ""}${signalBacktest.averageStrategyReturnPct.toFixed(3)}%`}</strong>
+                </div>
+                <div>
+                  <span>複利示意報酬</span>
+                  <strong>{signalBacktest.compoundedStrategyReturnPct === null
+                    ? "尚待累積樣本"
+                    : `${signalBacktest.compoundedStrategyReturnPct > 0 ? "+" : ""}${signalBacktest.compoundedStrategyReturnPct.toFixed(2)}%`}</strong>
+                </div>
+              </div>
+              <div className="backtest-outcomes">
+                <span>獲利 {signalBacktest.wins} 組</span>
+                <span>虧損 {signalBacktest.losses} 組</span>
+                <span>持平 {signalBacktest.unchanged} 組</span>
+                <span>期間：{signalBacktest.fromDate ?? "尚無"}{signalBacktest.toDate && signalBacktest.toDate !== signalBacktest.fromDate ? ` 至 ${signalBacktest.toDate}` : ""}</span>
+              </div>
+              <div className="analytics-note">
+                <strong>回測限制</strong>
+                <span>至少 20 組有效訊號才顯示命中率與報酬。這是全樣本的簡易歷史模擬，尚未採用樣本外／走動式驗證，也未扣除交易成本、滑價、稅費及融券限制；不可視為可直接交易的策略績效。</span>
+              </div>
             </div>
           </section>
 
