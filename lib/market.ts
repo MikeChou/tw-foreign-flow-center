@@ -129,6 +129,45 @@ export function hasCurrentSnapshotSchema(value: unknown): boolean {
   );
 }
 
+/**
+ * A repeated cron request for the same trading date may arrive after a transient
+ * source outage. Never replace a more complete same-schema snapshot with a
+ * snapshot that has lost a market, quote coverage, or cross-market alignment.
+ */
+export function shouldPreserveExistingSnapshot(existing: unknown, incoming: Snapshot): boolean {
+  if (!hasCurrentSnapshotSchema(existing) || !existing || typeof existing !== "object") return false;
+  const previous = existing as Partial<Snapshot>;
+  if (!previous.tradeDate || previous.tradeDate !== incoming.tradeDate) return false;
+
+  const previousMarkets = Array.isArray(previous.foreignMarketFlows) ? previous.foreignMarketFlows : [];
+  const incomingMarkets = Array.isArray(incoming.foreignMarketFlows) ? incoming.foreignMarketFlows : [];
+
+  for (const marketName of ["上市", "上櫃"] as const) {
+    const before = previousMarkets.find((market) => market.market === marketName);
+    const after = incomingMarkets.find((market) => market.market === marketName);
+    if (!before) continue;
+    if (!after) return true;
+
+    const beforeFlowStatus = before.flowStatus
+      ?? (!before.asOf && before.stockCount === 0 ? "unavailable" : before.stockCount === 0 ? "empty" : "available");
+    const afterFlowStatus = after.flowStatus
+      ?? (!after.asOf && after.stockCount === 0 ? "unavailable" : after.stockCount === 0 ? "empty" : "available");
+
+    if (beforeFlowStatus === "available" && afterFlowStatus !== "available") return true;
+    if (before.asOf && !after.asOf) return true;
+    if (before.stockCount > after.stockCount && afterFlowStatus !== "empty") return true;
+    if (before.quoteStatus === "matched" && after.quoteStatus !== "matched") return true;
+    if (before.pricedStockCount > after.pricedStockCount) return true;
+  }
+
+  if (previous.foreignFlowBreadth?.asOf && !incoming.foreignFlowBreadth?.asOf) return true;
+  if (previous.foreignFlowBreadth && incoming.foreignFlowBreadth
+    && previous.foreignFlowBreadth.stockCount > incoming.foreignFlowBreadth.stockCount
+    && incoming.foreignFlowBreadth.asOf === previous.foreignFlowBreadth.asOf) return true;
+
+  return false;
+}
+
 const TWSE_T86 = "https://www.twse.com.tw/rwd/zh/fund/T86";
 const TPEX_INSTITUTIONAL = "https://www.tpex.org.tw/openapi/v1/tpex_3insti_daily_trading";
 const TPEX_QUOTES = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes";
