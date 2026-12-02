@@ -178,7 +178,12 @@ const sandbox = {
 vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
 
 (async () => {
-  const { buildSnapshot, hasCurrentSnapshotSchema, SNAPSHOT_SCHEMA_VERSION } = moduleBox.exports;
+  const {
+    buildSnapshot,
+    hasCurrentSnapshotSchema,
+    shouldPreserveExistingSnapshot,
+    SNAPSHOT_SCHEMA_VERSION,
+  } = moduleBox.exports;
   const matching = await buildSnapshot();
   assert.equal(matching.snapshotSchemaVersion, SNAPSHOT_SCHEMA_VERSION);
   assert.equal(hasCurrentSnapshotSchema(matching), true);
@@ -196,6 +201,23 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(matching.combinedForeignCashNetShares.value, 1000);
   assert.equal(matching.combinedForeignCashNetShares.asOf, expectedDate);
   assert.equal(matching.foreignMarketFlows.length, 2);
+  assert.equal(shouldPreserveExistingSnapshot(null, matching), false);
+  assert.equal(shouldPreserveExistingSnapshot(
+    { ...matching, snapshotSchemaVersion: SNAPSHOT_SCHEMA_VERSION - 1 },
+    matching,
+  ), false);
+  assert.equal(shouldPreserveExistingSnapshot(matching, matching), false);
+
+  // A same-day degraded retry must not overwrite an already complete saved snapshot.
+  const degradedSameDaySnapshot = {
+    ...matching,
+    foreignMarketFlows: matching.foreignMarketFlows.map((market) => market.market === "上櫃"
+      ? { ...market, flowStatus: "unavailable", asOf: null, stockCount: 0, pricedStockCount: 0, quoteStatus: "unavailable" }
+      : market),
+    foreignFlowBreadth: { ...matching.foreignFlowBreadth, asOf: null, stockCount: 0 },
+  };
+  assert.equal(shouldPreserveExistingSnapshot(matching, degradedSameDaySnapshot), true);
+  assert.equal(shouldPreserveExistingSnapshot(degradedSameDaySnapshot, matching), false);
 
   // A single transient TPEx timeout is retried and the second request can recover the market.
   const requestsBeforeRetry = tpexInstitutionalRequestCount;
