@@ -615,15 +615,25 @@ function classify(foreign:number|null, futures:number|null, sbl:number|null): {o
   return {overall,score,reasons,cautions};
 }
 export async function buildSnapshot():Promise<Snapshot>{
-  const [cash,otcCash,fut,sbl,margin,index]=await Promise.all([
-    latestT86(),
-    latestTpexInstitutional(),
-    latestTaifex(),
-    latestSbl(),
-    latestMargin(),
-    latestMarketIndex(),
+  // Start all primary daily feeds together. Once both cash-flow dates are known,
+  // enrich listed and OTC stocks while futures, margin, lending and index feeds
+  // are still resolving, reducing sequential latency in the serverless route.
+  const listedCashPromise=latestT86();
+  const otcCashPromise=latestTpexInstitutional();
+  const futuresPromise=latestTaifex();
+  const lendingPromise=latestSbl();
+  const marginPromise=latestMargin();
+  const indexPromise=latestMarketIndex();
+
+  const [cash,otcCash]=await Promise.all([listedCashPromise,otcCashPromise]);
+  const stockFlowPromise=enrichForeignMarkets(cash.stocks,cash.date,otcCash.stocks,otcCash.date);
+  const [fut,sbl,margin,index,stockFlow]=await Promise.all([
+    futuresPromise,
+    lendingPromise,
+    marginPromise,
+    indexPromise,
+    stockFlowPromise,
   ]);
-  const stockFlow=await enrichForeignMarkets(cash.stocks,cash.date,otcCash.stocks,otcCash.date);
   const datesMatch=Boolean(cash.date && fut.date && cash.date===fut.date);
   const combinedCashAligned=Boolean(cash.date && otcCash.date && cash.date===otcCash.date);
   const combinedCashValue=combinedCashAligned && cash.value!==null && otcCash.value!==null
