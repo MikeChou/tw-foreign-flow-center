@@ -514,12 +514,16 @@ async function enrichForeignMarkets(
     group.push(sector);
     sectorMap.set(sector.industry,group);
   }
+  // A cross-market estimated amount is comparable only when both market quote
+  // feeds match their own institutional-flow date and pass the 80% coverage rule.
+  // Otherwise, even a listed-only amount must not be labelled as a combined flow.
+  const crossMarketQuotesReady = listed.quoteStatus === "matched" && otc.quoteStatus === "matched";
   const combinedSectors:ForeignSectorFlow[]=[...sectorMap.entries()].map(([industry,group])=>{
     const stockCount=group.reduce((sum,item)=>sum+item.stockCount,0);
     const netBuyCount=group.reduce((sum,item)=>sum+item.netBuyCount,0);
     const netSellCount=group.reduce((sum,item)=>sum+item.netSellCount,0);
     const pricedStockCount=group.reduce((sum,item)=>sum+item.pricedStockCount,0);
-    const estimatesAvailable=group.every(item=>item.estimatedNetAmount!==null);
+    const estimatesAvailable=crossMarketQuotesReady && group.every(item=>item.estimatedNetAmount!==null);
     return {
       market:"合併" as const,
       industry,
