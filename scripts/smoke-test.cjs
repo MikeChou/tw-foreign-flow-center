@@ -15,6 +15,7 @@ const currentDate = new Intl.DateTimeFormat("en-CA", {
 const currentRocDate = `${String(Number(currentDate.slice(0, 4)) - 1911).padStart(3, "0")}${currentDate.slice(4)}`;
 let taifexDate = currentDate;
 let tpexDate = currentRocDate;
+let tpexQuoteDate = currentRocDate;
 
 function response(body) {
   return { ok: true, status: 200, json: async () => body };
@@ -104,8 +105,8 @@ async function mockFetch(input) {
 
   if (url.pathname.endsWith("/tpex_mainboard_daily_close_quotes")) {
     return response([
-      { " Date ": tpexDate, " SecuritiesCompanyCode ": "6488", CompanyName: "環球晶", " Close ": "500", Change: "5", " TradingShares ": "10,000" },
-      { Date: tpexDate, SecuritiesCompanyCode: "5274", CompanyName: "信驊", Close: "3,000", Change: "-30", TradingShares: "5,000" },
+      { " Date ": tpexQuoteDate, " SecuritiesCompanyCode ": "6488", CompanyName: "環球晶", " Close ": "500", Change: "5", " TradingShares ": "10,000" },
+      { Date: tpexQuoteDate, SecuritiesCompanyCode: "5274", CompanyName: "信驊", Close: "3,000", Change: "-30", TradingShares: "5,000" },
     ]);
   }
 
@@ -196,8 +197,18 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(futuresMismatch.overall, "unavailable");
   assert.equal(futuresMismatch.score, null);
 
+  // The OTC quote feed must match the OTC institutional-flow date before
+  // any combined listed+OTC sector amount is shown.
+  tpexQuoteDate = `114${currentDate.slice(4)}`;
+  const otcQuoteMismatch = await buildSnapshot();
+  const otcMismatchMarket = otcQuoteMismatch.foreignMarketFlows.find((market) => market.market === "上櫃");
+  assert.equal(otcMismatchMarket.quoteStatus, "date-mismatch");
+  assert.equal(otcMismatchMarket.quoteSourceAsOf, `${Number(currentDate.slice(0,4))-1}-${currentDate.slice(4,6)}-${currentDate.slice(6,8)}`);
+  assert.equal(otcQuoteMismatch.foreignSectorFlows.every((sector) => sector.estimatedNetAmount === null), true);
+
   taifexDate = currentDate;
   tpexDate = `114${currentDate.slice(4)}`;
+  tpexQuoteDate = tpexDate;
   const marketMismatch = await buildSnapshot();
   assert.equal(marketMismatch.foreignMarketFlows.length, 2);
   assert.equal(marketMismatch.foreignMarketFlows.find((market) => market.market === "上市").stockCount, 2);
