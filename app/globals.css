@@ -141,3 +141,25 @@ a{color:#9fc4ff;text-decoration:none}
 .analytics-note span{color:#aebfd4}
 @media(max-width:850px){.momentum-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.momentum-title-row{display:block}.momentum-title-row span{display:block;margin-top:4px}}
 @media(max-width:560px){.analytics-panel{padding:16px}.momentum-grid{grid-template-columns:1fr}.alignment-box strong{font-size:16px}.analytics-note{display:block}.analytics-note strong{display:block;margin-bottom:4px}}
+
+
+.relationship-panel{padding:22px}
+.relationship-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:17px}
+.relationship-method{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;margin:10px 0 15px;border-left:3px solid #73a9eb;border-radius:0 9px 9px 0;background:#12263d;font-size:11px;line-height:1.75}
+.relationship-method strong{white-space:nowrap;color:#e0edff}
+.relationship-method span{color:#aebfd4}
+.correlation-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
+.correlation-card{min-width:0;padding:15px;background:#0c1929;border:1px solid #2b405b;border-radius:12px}
+.correlation-card-title{min-height:36px;color:#bdcde0;font-size:12px;line-height:1.6}
+.correlation-main{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:9px 0 5px}
+.correlation-main strong{font-size:23px;color:#dce8f7;overflow-wrap:anywhere}
+.correlation-main strong.correlation-positive{color:var(--green)}
+.correlation-main strong.correlation-negative{color:var(--red)}
+.correlation-main span{white-space:nowrap;color:#a1b3c9;font-size:10px}
+.correlation-dates{color:#91a4bc;font-size:10px;line-height:1.6}
+.correlation-card p{min-height:40px;margin:10px 0 0;color:#aebed2;font-size:10px;line-height:1.75}
+.relationship-warning{display:flex;gap:12px;align-items:flex-start;margin-top:14px;padding:12px 14px;border-left:3px solid var(--amber);border-radius:0 9px 9px 0;background:#2a251b;font-size:11px;line-height:1.75}
+.relationship-warning strong{white-space:nowrap;color:#f0d9a9}
+.relationship-warning span{color:#d3c19d}
+@media(max-width:850px){.correlation-grid{grid-template-columns:1fr}.correlation-card-title{min-height:unset}.correlation-card p{min-height:unset}}
+@media(max-width:560px){.relationship-panel{padding:16px}.relationship-method,.relationship-warning{display:block}.relationship-method strong,.relationship-warning strong{display:block;margin-bottom:4px}.relationship-heading{align-items:flex-start}}
