@@ -157,6 +157,15 @@ function firstMatchingValue(row: Record<string, unknown>, predicate: (key: strin
   }
   return undefined;
 }
+const INDUSTRY_ALIASES: Record<string,string> = {
+  "金融保險業":"金融業",
+  "觀光餐旅業":"觀光餐旅",
+};
+
+function canonicalIndustry(value:string) {
+  return INDUSTRY_ALIASES[value] ?? value;
+}
+
 const TPEX_INDUSTRY_NAMES: Record<string, string> = {
   "02":"食品工業","03":"塑膠工業","04":"紡織纖維","05":"電機機械",
   "06":"電器電纜","08":"玻璃陶瓷","10":"鋼鐵工業","11":"橡膠工業",
@@ -279,8 +288,8 @@ async function getStockIndustryMap(market:MarketName): Promise<Map<string,string
       : String(row["SecuritiesIndustryCode"] ?? "").trim();
     const industryCode = rawIndustry.match(/^\\d{2}/)?.[0] ?? rawIndustry;
     const industry = market === "上市"
-      ? rawIndustry
-      : (TPEX_INDUSTRY_NAMES[industryCode] ?? (industryCode ? `上櫃產業代碼 ${industryCode}` : ""));
+      ? canonicalIndustry(rawIndustry)
+      : canonicalIndustry(TPEX_INDUSTRY_NAMES[industryCode] ?? "");
     if (code && industry && industryCode !== "80" && industry !== "管理股票") map.set(code,industry);
   }
   return map;
