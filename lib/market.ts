@@ -1,7 +1,7 @@
 export type Signal = "bullish" | "neutral" | "bearish" | "unavailable";
 
 // Increment when a data-shape or interpretation change makes older stored snapshots unsafe to reuse.
-export const SNAPSHOT_SCHEMA_VERSION = 3 as const;
+export const SNAPSHOT_SCHEMA_VERSION = 4 as const;
 export type Metric = {
   value: number | null;
   unit: string;
@@ -78,6 +78,7 @@ export type ForeignMarketFlowSnapshot = ForeignMarketBreadth & {
   topSells: ForeignStockFlow[];
   sectors: ForeignSectorFlow[];
   unmatchedStocks: UnmatchedQuoteStock[];
+  pricedStockCodes: string[];
 };
 
 export type ForeignFlowBreadth = {
@@ -677,6 +678,7 @@ function buildMarketFlowSnapshot(
     quoteStatus,
     quoteDiagnostic:prices.diagnostic ?? null,
     unmatchedStocks,
+    pricedStockCodes:enriched.filter((stock)=>stock.closePrice!==null).map((stock)=>stock.code),
     topBuys,
     topSells,
     sectors,
