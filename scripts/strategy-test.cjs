@@ -225,8 +225,47 @@ assert.doesNotMatch(allOutflowBrief.cards[2].headline,/淨流入/);
 
 console.log("PASS: duplicate-date continuity guard and no false sector-inflow labels when all priced sectors are negative");
 
+const directionalHistory = [];
+for (const date of ["2026-11-17","2026-11-18","2026-11-19","2026-11-20","2026-11-23","2026-11-24","2026-11-25","2026-11-26","2026-11-27"]) {
+  directionalHistory.push({
+    trade_date:date,
+    payload:{combinedForeignCashNetShares:{value:1000000,asOf:date}},
+  });
+}
+const tenDayDirectionalBrief = buildStrategyBrief({
+  cash:metric(1000000,"2026-12-01"),
+  futures:metric(25000,"2026-12-01"),
+  breadth:{
+    asOf:"2026-12-01",stockCount:4,netShares:1000000,
+    netBuyStocks:3,netSellStocks:1,netFlatStocks:0,
+    netBuyRatio:0.75,netSellRatio:0.25,pricedStockCount:4,
+    industryClassifiedCount:4,priceAsOf:"2026-12-01",markets:[],
+  },
+  history:directionalHistory,
+});
+assert.equal(tenDayDirectionalBrief.cards[0].confidence,"high");
+assert.match(tenDayDirectionalBrief.cards[0].evidence.join(" "),/10 個交易日/);
 
-function marketSnapshot(market, date, buyList, sellList, sectorList=[]) {
+const mixedCoverageBrief = buildStrategyBrief({
+  cash:metric(1000),
+  futures:metric(200),
+  breadth:{
+    asOf:"2026-12-01",stockCount:4,netShares:1000,
+    netBuyStocks:3,netSellStocks:1,netFlatStocks:0,
+    netBuyRatio:0.75,netSellRatio:0.25,pricedStockCount:3,
+    industryClassifiedCount:4,priceAsOf:"2026-12-01",markets:[],
+  },
+  sectors:[
+    sector("合併","半導體業",2,2,0,900,100000),
+    sector("合併","金融業",2,1,1,100,null),
+  ],
+});
+assert.equal(mixedCoverageBrief.sectorRankingBasis,"net-buy-breadth");
+assert.equal(mixedCoverageBrief.topSectors.length,1);
+assert.equal(mixedCoverageBrief.topSectors[0].industry,"半導體業");
+
+
+function marketSnapshot(market, date, buyList, sellList, sectorList=[], unmatchedStocks=[]) {
   const stockCount = buyList.length + sellList.length;
   const netShares = [...buyList,...sellList].reduce((sum,item)=>sum+item.netShares,0);
   return {
@@ -245,9 +284,19 @@ function marketSnapshot(market, date, buyList, sellList, sectorList=[]) {
     topBuys:buyList,
     topSells:sellList,
     sectors:sectorList,
+    unmatchedStocks,
   };
 }
 
+const quoteGap = {
+  market:"上櫃",
+  code:"6488",
+  name:"環球晶",
+  industry:"半導體業",
+  netShares:500000,
+  reasonCode:"source-row-missing",
+  reason:"行情來源未回傳此代號；可能是當日無成交、停牌、代號差異或來源缺列，仍需核對。",
+};
 const persistenceHistory = [];
 const dates = ["2026-11-25","2026-11-26","2026-11-27","2026-11-30","2026-12-01"];
 for (const date of dates) {
@@ -265,7 +314,7 @@ for (const date of dates) {
       ],
       foreignMarketFlows:[
         marketSnapshot("上市",date,[listedBuy],[listedSell],[]),
-        marketSnapshot("上櫃",date,[otcBuy],[otcSell],[]),
+        marketSnapshot("上櫃",date,[otcBuy],[otcSell],[],[quoteGap]),
       ],
     },
   });
@@ -276,7 +325,7 @@ const currentPersistenceSectors = [
 ];
 const currentPersistenceMarkets = [
   marketSnapshot("上市","2026-12-01",[stock("上市","2330","台積電","半導體業",1000000,1000000000)],[stock("上市","2317","鴻海","其他電子業",-200000,-40000000)],[]),
-  marketSnapshot("上櫃","2026-12-01",[stock("上櫃","6488","環球晶","半導體業",500000,250000000)],[stock("上櫃","5274","信驊","電子零組件業",-300000,-900000000)],[]),
+  marketSnapshot("上櫃","2026-12-01",[stock("上櫃","6488","環球晶","半導體業",500000,250000000)],[stock("上櫃","5274","信驊","電子零組件業",-300000,-900000000)],[],[quoteGap]),
 ];
 const persistenceBrief = buildStrategyBrief({
   cash:metric(1000000000,"2026-12-01"),
@@ -301,5 +350,29 @@ assert.equal(persistenceBrief.persistence.marketObservedDays.find(x=>x.market===
 assert.equal(persistenceBrief.persistence.recurringBuys.find(x=>x.code==="2330").buyAppearances,5);
 assert.equal(persistenceBrief.persistence.recurringBuys.find(x=>x.code==="6488").market,"上櫃");
 assert.equal(persistenceBrief.persistence.recurringSells.find(x=>x.code==="5274").sellAppearances,5);
+const trackedQuoteGap = persistenceBrief.persistence.quoteIssues.find((item)=>item.code==="6488");
+assert.equal(trackedQuoteGap.occurrenceDays,5);
+assert.equal(trackedQuoteGap.observedDays,5);
+assert.equal(trackedQuoteGap.currentlyUnmatched,true);
+assert.equal(trackedQuoteGap.firstSeenDate,"2026-11-25");
+assert.equal(trackedQuoteGap.lastSeenDate,"2026-12-01");
 
-console.log("PASS: five-day persistent sector inflow/outflow and recurring listed/OTC stock ranking appearances");
+const recoveredQuoteGapBrief = buildStrategyBrief({
+  cash:metric(1000000000,"2026-12-01"),
+  futures:metric(25000,"2026-12-01"),
+  breadth:{
+    asOf:"2026-12-01",stockCount:4,netShares:1000000,
+    netBuyStocks:2,netSellStocks:2,netFlatStocks:0,
+    netBuyRatio:0.5,netSellRatio:0.5,pricedStockCount:4,
+    industryClassifiedCount:4,priceAsOf:"2026-12-01",
+    markets:[marketBreadth("上市",800,2,1,1),marketBreadth("上櫃",200,2,1,1)],
+  },
+  sectors:currentPersistenceSectors,
+  marketFlows:currentPersistenceMarkets.map((market)=>({...market,unmatchedStocks:[]})),
+  history:persistenceHistory,
+});
+const recoveredQuoteGap = recoveredQuoteGapBrief.persistence.quoteIssues.find((item)=>item.code==="6488");
+assert.equal(recoveredQuoteGap.currentlyUnmatched,false);
+assert.equal(recoveredQuoteGap.occurrenceDays,4);
+
+console.log("PASS: five-day persistent sector inflow/outflow, recurring stocks, and quote-gap recovery tracking");
