@@ -31,7 +31,39 @@ export type StrategyHistoryRow = {
     foreignCashNetShares?: { value?: number | null; asOf?: string | null };
     foreignFlowBreadth?: ForeignFlowBreadth;
     foreignSectorFlows?: ForeignSectorFlow[];
+    foreignMarketFlows?: ForeignMarketFlowSnapshot[];
   };
+};
+
+export type PersistentSector = {
+  industry: string;
+  observedDays: number;
+  positiveDays: number;
+  negativeDays: number;
+  positiveRatio: number;
+  rankingBasis: "estimated-net-flow" | "net-buy-breadth";
+  cumulativeEstimatedNetAmount: number | null;
+};
+
+export type RecurringStock = {
+  market: "上市" | "上櫃";
+  code: string;
+  name: string;
+  industry: string;
+  buyAppearances: number;
+  sellAppearances: number;
+  observedDays: number;
+  latestNetShares: number;
+  latestObservedDate: string;
+};
+
+export type PersistenceResearch = {
+  sectorObservedDays: number;
+  inflowSectors: PersistentSector[];
+  outflowSectors: PersistentSector[];
+  marketObservedDays: Array<{ market: "上市" | "上櫃"; observedDays: number }>;
+  recurringBuys: RecurringStock[];
+  recurringSells: RecurringStock[];
 };
 
 export type StrategyBrief = {
@@ -39,6 +71,7 @@ export type StrategyBrief = {
   topSectors: ForeignSectorFlow[];
   weakSectors: ForeignSectorFlow[];
   sectorRankingBasis: "estimated-net-flow" | "net-buy-breadth" | "unavailable";
+  persistence: PersistenceResearch;
   topBuys: ForeignStockFlow[];
   topSells: ForeignStockFlow[];
 };
@@ -331,6 +364,162 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
   };
 }
 
+function buildPersistenceResearch(input:{
+  history: StrategyHistoryRow[];
+  currentDate: string | null;
+  currentSectors: ForeignSectorFlow[];
+  currentMarkets: ForeignMarketFlowSnapshot[];
+}): PersistenceResearch {
+  // Keep a single combined industry snapshot per official market date.
+  const sectorByDate = new Map<string, ForeignSectorFlow[]>();
+  for (const row of input.history) {
+    const sourceDate = row.payload?.foreignFlowBreadth?.asOf || row.trade_date;
+    const sectors = row.payload?.foreignSectorFlows;
+    if (sourceDate && sectors?.length) {
+      sectorByDate.set(sourceDate, sectors.filter((sector) => sector.market === "合併"));
+    }
+  }
+  if (input.currentDate && input.currentSectors.length) {
+    sectorByDate.set(input.currentDate, input.currentSectors.filter((sector) => sector.market === "合併"));
+  }
+
+  const sectorDates = [...sectorByDate.keys()].sort((a,b)=>a.localeCompare(b)).slice(-20);
+  const sectorsByIndustry = new Map<string, ForeignSectorFlow[]>();
+  for (const date of sectorDates) {
+    for (const sector of sectorByDate.get(date) ?? []) {
+      const observations = sectorsByIndustry.get(sector.industry) ?? [];
+      observations.push(sector);
+      sectorsByIndustry.set(sector.industry, observations);
+    }
+  }
+
+  const inflowSectors: PersistentSector[] = [];
+  const outflowSectors: PersistentSector[] = [];
+  for (const [industry, observations] of sectorsByIndustry.entries()) {
+    if (observations.length < 3) continue;
+    const completeAmounts = observations.every((item)=>item.estimatedNetAmount !== null);
+    const positiveDays = observations.filter((item)=>completeAmounts
+      ? (item.estimatedNetAmount ?? 0) > 0
+      : item.netBuyCount > item.netSellCount).length;
+    const negativeDays = observations.filter((item)=>completeAmounts
+      ? (item.estimatedNetAmount ?? 0) < 0
+      : item.netSellCount > item.netBuyCount).length;
+    const positiveRatio = positiveDays / observations.length;
+    const summary: PersistentSector = {
+      industry,
+      observedDays: observations.length,
+      positiveDays,
+      negativeDays,
+      positiveRatio,
+      rankingBasis: completeAmounts ? "estimated-net-flow" : "net-buy-breadth",
+      cumulativeEstimatedNetAmount: completeAmounts
+        ? observations.reduce((sum,item)=>sum+(item.estimatedNetAmount ?? 0),0)
+        : null,
+    };
+    if (positiveDays >= Math.ceil(observations.length * 0.6)) inflowSectors.push(summary);
+    if (negativeDays >= Math.ceil(observations.length * 0.6)) outflowSectors.push(summary);
+  }
+
+  const sectorSort = (a: PersistentSector, b: PersistentSector) =>
+    b.positiveRatio-a.positiveRatio || b.positiveDays-a.positiveDays;
+  inflowSectors.sort(sectorSort);
+  outflowSectors.sort((a,b)=>a.positiveRatio-b.positiveRatio || b.negativeDays-a.negativeDays);
+
+  // For stock continuity, rank-list appearances are counted by distinct source date
+  // and separately by market. Absence from the top 100 does not mean no trading occurred.
+  const marketDateRows = new Map<"上市"|"上櫃", Map<string, ForeignMarketFlowSnapshot>>();
+  for (const row of input.history) {
+    for (const market of row.payload?.foreignMarketFlows ?? []) {
+      if (!market.asOf) continue;
+      const byDate = marketDateRows.get(market.market) ?? new Map<string, ForeignMarketFlowSnapshot>();
+      byDate.set(market.asOf, market);
+      marketDateRows.set(market.market, byDate);
+    }
+  }
+  for (const market of input.currentMarkets) {
+    if (!market.asOf) continue;
+    const byDate = marketDateRows.get(market.market) ?? new Map<string, ForeignMarketFlowSnapshot>();
+    byDate.set(market.asOf, market);
+    marketDateRows.set(market.market, byDate);
+  }
+
+  const marketObservedDays: PersistenceResearch["marketObservedDays"] = [];
+  const stockStats = new Map<string, {
+    market:"上市"|"上櫃";
+    code:string;
+    name:string;
+    industry:string;
+    buyDates:Set<string>;
+    sellDates:Set<string>;
+    latestNetShares:number;
+    latestObservedDate:string;
+  }>();
+
+  for (const market of ["上市","上櫃"] as const) {
+    const byDate = marketDateRows.get(market) ?? new Map<string,ForeignMarketFlowSnapshot>();
+    const dates = [...byDate.keys()].sort((a,b)=>a.localeCompare(b)).slice(-20);
+    marketObservedDays.push({market,observedDays:dates.length});
+    for (const date of dates) {
+      const snapshot = byDate.get(date);
+      if (!snapshot) continue;
+      for (const [direction,stocks] of [
+        ["buy",snapshot.topBuys],
+        ["sell",snapshot.topSells],
+      ] as const) {
+        for (const stock of stocks) {
+          const key = `${market}:${stock.code}`;
+          const stat = stockStats.get(key) ?? {
+            market,code:stock.code,name:stock.name,industry:stock.industry,
+            buyDates:new Set<string>(),sellDates:new Set<string>(),
+            latestNetShares:stock.netShares,latestObservedDate:date,
+          };
+          if (direction === "buy") stat.buyDates.add(date);
+          else stat.sellDates.add(date);
+          if (date >= stat.latestObservedDate) {
+            stat.latestObservedDate = date;
+            stat.latestNetShares = stock.netShares;
+            stat.name = stock.name;
+            stat.industry = stock.industry;
+          }
+          stockStats.set(key,stat);
+        }
+      }
+    }
+  }
+
+  const recurring: RecurringStock[] = [...stockStats.values()].map((item)=>{
+    const observedDays = marketObservedDays.find((m)=>m.market===item.market)?.observedDays ?? 0;
+    return {
+      market:item.market,
+      code:item.code,
+      name:item.name,
+      industry:item.industry,
+      buyAppearances:item.buyDates.size,
+      sellAppearances:item.sellDates.size,
+      observedDays,
+      latestNetShares:item.latestNetShares,
+      latestObservedDate:item.latestObservedDate,
+    };
+  });
+  const recurringBuys = recurring
+    .filter((item)=>item.observedDays>=3 && item.buyAppearances>=2 && item.buyAppearances>item.sellAppearances)
+    .sort((a,b)=>b.buyAppearances-a.buyAppearances || a.sellAppearances-b.sellAppearances)
+    .slice(0,10);
+  const recurringSells = recurring
+    .filter((item)=>item.observedDays>=3 && item.sellAppearances>=2 && item.sellAppearances>item.buyAppearances)
+    .sort((a,b)=>b.sellAppearances-a.sellAppearances || a.buyAppearances-b.buyAppearances)
+    .slice(0,10);
+
+  return {
+    sectorObservedDays: sectorDates.length,
+    inflowSectors: inflowSectors.slice(0,10),
+    outflowSectors: outflowSectors.slice(0,10),
+    marketObservedDays,
+    recurringBuys,
+    recurringSells,
+  };
+}
+
 export function buildStrategyBrief(input:{
   cash:StrategyMetric;
   futures:StrategyMetric;
@@ -343,6 +532,12 @@ export function buildStrategyBrief(input:{
 }):StrategyBrief {
   const history=input.history ?? [];
   const rotation=rotationCard(input.sectors ?? [],input.breadth,input.marketFlows ?? [],history);
+  const persistence=buildPersistenceResearch({
+    history,
+    currentDate:input.cash.asOf,
+    currentSectors:input.sectors ?? [],
+    currentMarkets:input.marketFlows ?? [],
+  });
   return {
     cards:[
       directionalCard(input.cash,input.breadth,history),
@@ -352,6 +547,7 @@ export function buildStrategyBrief(input:{
     topSectors:rotation.topSectors,
     weakSectors:rotation.weakSectors,
     sectorRankingBasis:rotation.rankingBasis,
+    persistence,
     topBuys:input.topBuys ?? [],
     topSells:input.topSells ?? [],
   };
