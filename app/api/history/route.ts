@@ -11,7 +11,7 @@ export async function GET() {
 
   if (!url || !key) {
     return NextResponse.json(
-      { configured: false, rows: [], error: "Supabase server configuration is missing." },
+      { configured: false, count: 0, rows: [], error: "Supabase server configuration is missing." },
       { headers: { "Cache-Control": "no-store" } }
     );
   }
@@ -21,7 +21,7 @@ export async function GET() {
     .from("daily_snapshots")
     .select("trade_date, overall, score, payload", { count: "exact" })
     .order("trade_date", { ascending: false })
-    .limit(30);
+    .limit(90);
 
   if (error) {
     console.error("[history] Supabase read failed.", {
@@ -31,7 +31,7 @@ export async function GET() {
       hint: error.hint,
     });
     return NextResponse.json(
-      { configured: true, rows: [], error: error.message, code: error.code },
+      { configured: true, count: 0, rows: [], error: error.message, code: error.code },
       { status: 502, headers: { "Cache-Control": "no-store" } }
     );
   }
