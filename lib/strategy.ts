@@ -157,17 +157,20 @@ function directionalCard(
 
 function hedgingCard(cash: StrategyMetric, futures: StrategyMetric): StrategyCard {
   if (cash.value === null || futures.value === null || !cash.asOf || cash.asOf !== futures.asOf) {
+    const marketCashNotAligned = cash.value === null && !cash.asOf;
     return {
       id: "hedging",
       title: "避險與對沖",
-      headline: "現貨與期貨日期未對齊，暫不判讀",
+      headline: marketCashNotAligned
+        ? "上市與上櫃現貨日期尚未對齊，暫不合併比較期貨"
+        : "現貨與期貨日期未對齊，暫不判讀",
       tone: "unavailable",
       confidence: "unavailable",
       evidence: [
-        `現貨日期：${cash.asOf ?? "未取得"}；期貨日期：${futures.asOf ?? "未取得"}。`,
+        `現貨合併資料日期：${cash.asOf ?? "尚未形成合併日期"}；期貨資料日期：${futures.asOf ?? "未取得"}。`,
       ],
       alternativeExplanations: ["資料日期不同時，方向差異可能只是發布時間差，不能當成避險訊號。"],
-      watchNext: ["待兩個官方來源更新至相同交易日後，再比較部位方向。"],
+      watchNext: ["待上市、上櫃及期貨資料日期相同後，再比較市場部位方向。"],
     };
   }
 
