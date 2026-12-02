@@ -97,3 +97,47 @@ assert.equal(directions.neutral, 1);
 assert.equal(directions.bearish, 4);
 
 console.log("PASS: cash/futures alignment, divergence, missing data, five-observation momentum, date de-duplication, index return, and direction counts");
+
+
+const datedHistory = [];
+for (let i = 0; i < 25; i += 1) {
+  const date = new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10);
+  const indexValue = 20000 + i * 37 + (i % 4) * 9;
+  datedHistory.push({
+    trade_date: date,
+    overall: i % 3 === 0 ? "bullish" : "bearish",
+    score: i % 3 === 0 ? 100 : 0,
+    payload: {
+      foreignCashNetShares: i === 5 ? null : { value: (i - 12) * 18000000 + (i % 3) * 3000000, asOf: date },
+      futuresNetOi: i === 5 ? null : { value: -90000 + i * 1200 + (i % 2) * 250, asOf: date },
+      marketIndex: { value: indexValue, asOf: date },
+    },
+  });
+}
+const relationships = moduleBox.exports.analyzeHistoricalRelationships(datedHistory, 20);
+assert.equal(relationships.length, 3);
+assert.equal(relationships[0].count, 23);
+assert.equal(relationships[1].count, 22);
+assert.equal(relationships[2].count, 21);
+assert.ok(relationships.every((item) => item.coefficient !== null));
+assert.ok(relationships.every((item) => item.coefficient >= -1 && item.coefficient <= 1));
+
+// Nonmatching source dates must not be paired just because snapshot trade dates match.
+const mismatchedDates = [
+  { trade_date: "2026-02-02", overall: "neutral", score: 50, payload: {
+    foreignCashNetShares: { value: 100, asOf: "2026-02-01" },
+    futuresNetOi: { value: 200, asOf: "2026-02-01" },
+    marketIndex: { value: 20000, asOf: "2026-02-02" },
+  }},
+  { trade_date: "2026-02-03", overall: "neutral", score: 50, payload: {
+    foreignCashNetShares: { value: 200, asOf: "2026-02-02" },
+    futuresNetOi: { value: 250, asOf: "2026-02-02" },
+    marketIndex: { value: 20100, asOf: "2026-02-03" },
+  }},
+];
+const mismatchedRelations = moduleBox.exports.analyzeHistoricalRelationships(mismatchedDates, 1);
+assert.equal(mismatchedRelations[0].count, 0);
+assert.equal(mismatchedRelations[1].count, 0);
+assert.equal(mismatchedRelations[2].count, 0);
+
+console.log("PASS: exact source-date matching and exploratory daily/forward-return correlations");
