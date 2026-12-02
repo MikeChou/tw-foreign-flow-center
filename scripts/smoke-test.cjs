@@ -68,8 +68,8 @@ async function mockFetch(input) {
 
   if (url.pathname.endsWith("/t187ap03_L")) {
     return response([
-      { "公司代號": "2330", "公司簡稱": "台積電", "產業別": "24" },
-      { "公司代號": "2317", "公司簡稱": "鴻海", "產業別": "31" },
+      { "公司代號": "2330", "公司簡稱": "台積電", "產業別": "24 半導體業" },
+      { "公司代號": "2317", "公司簡稱": "鴻海", "產業別": "31 其他電子業" },
     ]);
   }
 
@@ -103,8 +103,8 @@ async function mockFetch(input) {
 
   if (url.pathname.endsWith("/mopsfin_t187ap03_O")) {
     return response([
-      { SecuritiesCompanyCode: "6488", CompanyAbbreviation: "環球晶", SecuritiesIndustryCode: "24" },
-      { SecuritiesCompanyCode: "5274", CompanyAbbreviation: "信驊", SecuritiesIndustryCode: "28" },
+      { SecuritiesCompanyCode: "6488", CompanyAbbreviation: "環球晶", SecuritiesIndustryCode: "24 半導體業" },
+      { SecuritiesCompanyCode: "5274", CompanyAbbreviation: "信驊", SecuritiesIndustryCode: "28 電子零組件業" },
     ]);
   }
 
