@@ -1,19 +1,547 @@
 "use client";
-import {useEffect,useState} from "react";
-import {RefreshCw,Activity,ExternalLink} from "lucide-react";
-import {CartesianGrid,Line,LineChart,ResponsiveContainer,Tooltip,XAxis,YAxis} from "recharts";
-type Metric={value:number|null;unit:string;asOf:string|null;source:string;note:string;signal:string};
-type HistoryRow={trade_date:string;overall:string;score:number|null};
-type Data={dataOrigin?:string;tradeDate:string|null;fetchedAt:string;foreignCashNetShares:Metric;futuresNetOi:Metric;securitiesLendingSellBalance:Metric;marginShortBalance:Metric;marketIndex:Metric;overall:string;score:number|null;reasons:string[];cautions:string[];sources:{label:string;url:string}[]};
-const fmt=(v:number|null)=>v===null?"資料尚未取得":v.toLocaleString("zh-TW");
-const labels:any={bullish:"偏多",neutral:"中性",bearish:"偏空",unavailable:"資料不足"};
-function MetricCard({title,m,desc}:{title:string;m:Metric;desc:string}){return <div className="metric"><div className="label">{title}</div><div className="value">{fmt(m.value)}</div><div className="unit">{m.unit}　{m.asOf?`｜${m.asOf}`:""}</div><div className="muted" style={{marginTop:9}}>{desc}</div><div className="muted" style={{marginTop:6,opacity:.78}}>{m.note}</div></div>}
-export default function Home(){const [data,setData]=useState<Data|null>(null);const [history,setHistory]=useState<HistoryRow[]>([]);const [historyConfigured,setHistoryConfigured]=useState(false);const [loading,setLoading]=useState(true);const [err,setErr]=useState("");const load=async()=>{setLoading(true);setErr("");try{const r=await fetch("/api/dashboard",{cache:"no-store"});if(!r.ok)throw new Error("官方資料暫時無法取得，請稍後重試。");setData(await r.json())}catch(e:any){setErr(e.message)}finally{setLoading(false)}};const loadHistory=async()=>{try{const r=await fetch("/api/history",{cache:"no-store"});if(r.ok){const j=await r.json();setHistory(j.rows??[]);setHistoryConfigured(Boolean(j.configured));}}catch{setHistory([])}};useEffect(()=>{load();loadHistory()},[]);
-return <main className="wrap"><header className="top"><div className="brand"><div className="logo">籌</div><div><div className="eyebrow">TAIWAN MARKET INTELLIGENCE</div><h1 className="title">台股外資籌碼監測中心</h1><div className="sub">用公開資料拆解外資現貨、期貨與借券動向</div></div></div><button className="refresh" onClick={load}><RefreshCw size={14} style={{verticalAlign:"middle",marginRight:7}}/>重新取得資料</button></header>
-{loading&&!data?<div className="panel loading"><Activity size={24}/><p>正在讀取證交所與期交所最新資料…</p></div>:null}{err&&!data?<div className="panel error">{err}</div>:null}
-{data&&<><section className="hero"><div className="panel"><h2>每日市場總判讀</h2><span className={`status ${data.overall}`}><i className="dot"/>{labels[data.overall]??"資料不足"}</span><div className="score">{data.score===null?"—":data.score}<small>{data.score===null?" 尚未評分":" / 100"}</small></div><div className="muted">初版籌碼方向分數。只依目前可取得的現貨與期貨訊號計算，並非漲跌機率。</div></div><div className="panel"><h2>資料狀態</h2><div className="reason">最新交易日：{data.tradeDate??"尚未確認"}</div><div className="reason">頁面取得時間：{new Date(data.fetchedAt).toLocaleString("zh-TW",{timeZone:"Asia/Taipei"})}（台北時間）</div><div className="reason">資料來源：{data.dataOrigin??"官方資料查詢"}；每日歷史存檔需完成資料庫及排程設定。</div></div></section>
-<section className="metrics"><MetricCard title="外資現貨買賣超（上市）" m={data.foreignCashNetShares} desc="T86 外陸資買賣超股數加總，不含外資自營商。"/><MetricCard title="外資臺股期貨淨未平倉" m={data.futuresNetOi} desc="大台臺股期貨淨口數；負數代表淨空單。"/><MetricCard title="全市場借券賣出餘額" m={data.securitiesLendingSellBalance} desc="借券後實際賣出、尚未回補的市場餘額；不是外資專屬。"/><MetricCard title="上市市場融券餘額" m={data.marginShortBalance} desc="一般融券餘額總量；不代表外資融券部位。"/><MetricCard title="加權股價指數" m={data.marketIndex} desc="證交所集中市場加權指數收盤值。"/></section>
-<section className="section panel"><h2>近 30 個交易日籌碼方向分數</h2>{history.length>1?<div style={{width:"100%",height:260}}><ResponsiveContainer><LineChart data={history}><CartesianGrid strokeDasharray="3 3" stroke="#334155"/><XAxis dataKey="trade_date" tick={{fontSize:11}} tickFormatter={(v)=>String(v).slice(5)}/><YAxis domain={[0,100]} tick={{fontSize:11}}/><Tooltip labelFormatter={(v)=>`交易日 ${v}`}/><Line type="monotone" dataKey="score" name="方向分數" stroke="#60a5fa" strokeWidth={2} dot={false} connectNulls={false}/></LineChart></ResponsiveContainer></div>:<div className="muted">{historyConfigured?"歷史資料尚不足兩個交易日；每日排程成功存檔後，這裡會逐步形成趨勢圖。":"尚未連接 Supabase 歷史資料庫；部署並設定資料庫後，才會開始累積趨勢。"}</div>}</section>
-<section className="section"><h2 className="sectionTitle">今日結論：判斷理由</h2><div className="cols"><div className="panel"><h2>支持判斷的證據</h2>{data.reasons.length?data.reasons.map((x,i)=><div className="reason" key={i}>{x}</div>):<div className="muted">資料不足，暫無可用理由。</div>}</div><div className="panel"><h2>風險與解讀限制</h2>{data.cautions.length?data.cautions.map((x,i)=><div className="caution" key={i}>{x}</div>):<div className="muted">目前無額外警示。</div>}</div></div></section>
-<section className="section panel"><h2>資料來源與查核</h2>{data.sources.map(s=><div className="source" key={s.url}><ExternalLink size={12} style={{verticalAlign:"middle",marginRight:7}}/><a href={s.url} target="_blank" rel="noreferrer">{s.label}</a></div>)}<div className="disclaimer">資料更新時間可能受交易所公告時程、休市日及資料傳輸影響。各項指標必須先確認資料日期一致，才可比較。借券賣出餘額與融券餘額皆不能直接視為外資空單。</div></section></>}
-<footer className="footer">研究與教育用途。本網站依公開交易所資料整理籌碼訊號，不構成投資建議、買賣指示或報酬保證。外資是多個機構的合計，無法僅憑公開淨部位確認其個別交易目的。<br/>台股外資籌碼監測中心｜修訂版 0.2.1</footer></main>}
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Activity, ExternalLink, RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+
+type Metric = {
+  value: number | null;
+  unit: string;
+  asOf: string | null;
+  source: string;
+  note: string;
+  signal: string;
+};
+
+type HistoryMetric = {
+  value?: number | null;
+  asOf?: string | null;
+  unit?: string;
+  signal?: string;
+  note?: string;
+};
+
+type HistoryPayload = {
+  score?: number | null;
+  overall?: string;
+  foreignCashNetShares?: HistoryMetric;
+  futuresNetOi?: HistoryMetric;
+  securitiesLendingSellBalance?: HistoryMetric;
+  marginShortBalance?: HistoryMetric;
+  marketIndex?: HistoryMetric;
+};
+
+type HistoryRow = {
+  trade_date: string;
+  overall: string;
+  score: number | null;
+  payload?: HistoryPayload;
+};
+
+type DashboardData = {
+  dataOrigin?: string;
+  tradeDate: string | null;
+  fetchedAt: string;
+  foreignCashNetShares: Metric;
+  futuresNetOi: Metric;
+  securitiesLendingSellBalance: Metric;
+  marginShortBalance: Metric;
+  marketIndex: Metric;
+  overall: string;
+  score: number | null;
+  reasons: string[];
+  cautions: string[];
+  sources: { label: string; url: string }[];
+};
+
+type TrendKey =
+  | "score"
+  | "foreignCashNetShares"
+  | "futuresNetOi"
+  | "securitiesLendingSellBalance"
+  | "marginShortBalance"
+  | "marketIndex";
+
+type TrendOption = {
+  key: TrendKey;
+  label: string;
+  unit: string;
+  divisor: number;
+  digits: number;
+  description: string;
+  color: string;
+};
+
+const TREND_OPTIONS: TrendOption[] = [
+  {
+    key: "score",
+    label: "方向分數",
+    unit: "分",
+    divisor: 1,
+    digits: 0,
+    description: "0–100 分的初版方向指標；不是漲跌機率。",
+    color: "#72aaff",
+  },
+  {
+    key: "foreignCashNetShares",
+    label: "外資現貨",
+    unit: "億股",
+    divisor: 100000000,
+    digits: 2,
+    description: "上市外陸資買賣超股數；正值為淨買超，負值為淨賣超。",
+    color: "#35c98b",
+  },
+  {
+    key: "futuresNetOi",
+    label: "台指期淨額",
+    unit: "口",
+    divisor: 1,
+    digits: 0,
+    description: "外資及陸資台股期貨未平倉淨額；正值為淨多，負值為淨空。",
+    color: "#f3bd58",
+  },
+  {
+    key: "securitiesLendingSellBalance",
+    label: "借券賣出",
+    unit: "億股",
+    divisor: 100000000,
+    digits: 2,
+    description: "全市場借券賣出餘額；不是外資專屬部位，增加也不能單獨證明看空。",
+    color: "#c39aff",
+  },
+  {
+    key: "marginShortBalance",
+    label: "融券餘額",
+    unit: "萬張",
+    divisor: 10000,
+    digits: 2,
+    description: "上市市場融券餘額總量；不能辨認外資融券部位。",
+    color: "#ff8f9b",
+  },
+  {
+    key: "marketIndex",
+    label: "加權指數",
+    unit: "點",
+    divisor: 1,
+    digits: 2,
+    description: "證交所集中市場加權指數收盤值；依該指標自己的資料日期呈現。",
+    color: "#65d4dc",
+  },
+];
+
+const LABELS: Record<string, string> = {
+  bullish: "偏多",
+  neutral: "中性",
+  bearish: "偏空",
+  unavailable: "資料不足",
+};
+
+const RANGES = [7, 30, 60, 90];
+
+function fmt(value: number | null | undefined) {
+  return value === null || value === undefined ? "資料尚未取得" : value.toLocaleString("zh-TW");
+}
+
+function formatDate(value: string | null | undefined) {
+  if (!value) return "日期未提供";
+  return value;
+}
+
+function rawTrendValue(row: HistoryRow, key: TrendKey): number | null {
+  if (key === "score") return row.score ?? row.payload?.score ?? null;
+  const metric = row.payload?.[key];
+  return metric?.value ?? null;
+}
+
+function trendDate(row: HistoryRow, key: TrendKey) {
+  if (key === "score") return row.trade_date;
+  return row.payload?.[key]?.asOf || row.trade_date;
+}
+
+function scaledValue(value: number | null, option: TrendOption): number | null {
+  return value === null ? null : value / option.divisor;
+}
+
+function formatTrendValue(value: number | null, option: TrendOption) {
+  if (value === null) return "—";
+  return `${value.toLocaleString("zh-TW", {
+    minimumFractionDigits: option.digits,
+    maximumFractionDigits: option.digits,
+  })} ${option.unit}`;
+}
+
+function MetricCard({ title, m, desc }: { title: string; m: Metric; desc: string }) {
+  return (
+    <div className="metric">
+      <div className="label">{title}</div>
+      <div className="value">{fmt(m.value)}</div>
+      <div className="unit">{m.unit}　{m.asOf ? `｜${m.asOf}` : ""}</div>
+      <div className="muted" style={{ marginTop: 9 }}>{desc}</div>
+      <div className="muted" style={{ marginTop: 6, opacity: 0.78 }}>{m.note}</div>
+    </div>
+  );
+}
+
+export default function Home() {
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [history, setHistory] = useState<HistoryRow[]>([]);
+  const [historyCount, setHistoryCount] = useState(0);
+  const [historyConfigured, setHistoryConfigured] = useState(false);
+  const [historyError, setHistoryError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState("");
+  const [range, setRange] = useState(30);
+  const [trendKey, setTrendKey] = useState<TrendKey>("score");
+
+  const loadDashboard = useCallback(async () => {
+    setErr("");
+    try {
+      const response = await fetch("/api/dashboard", { cache: "no-store" });
+      if (!response.ok) throw new Error("官方資料暫時無法取得，請稍後重試。");
+      setData(await response.json());
+    } catch (error: unknown) {
+      setErr(error instanceof Error ? error.message : "資料讀取失敗。");
+    }
+  }, []);
+
+  const loadHistory = useCallback(async () => {
+    setHistoryError("");
+    try {
+      const response = await fetch("/api/history", { cache: "no-store" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "歷史資料暫時無法讀取。");
+      setHistory(result.rows ?? []);
+      setHistoryCount(result.count ?? result.rows?.length ?? 0);
+      setHistoryConfigured(Boolean(result.configured));
+    } catch (error: unknown) {
+      setHistoryError(error instanceof Error ? error.message : "歷史資料讀取失敗。");
+    }
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    setLoading(true);
+    await Promise.all([loadDashboard(), loadHistory()]);
+    setLoading(false);
+  }, [loadDashboard, loadHistory]);
+
+  useEffect(() => {
+    void refreshAll();
+  }, [refreshAll]);
+
+  const selectedOption = TREND_OPTIONS.find((option) => option.key === trendKey) ?? TREND_OPTIONS[0];
+  const visibleRows = useMemo(() => history.slice(-range), [history, range]);
+
+  const series = useMemo(
+    () =>
+      visibleRows.map((row) => {
+        const raw = rawTrendValue(row, trendKey);
+        return {
+          date: trendDate(row, trendKey),
+          value: scaledValue(raw, selectedOption),
+          raw,
+          tradeDate: row.trade_date,
+          overall: row.overall,
+          score: row.score,
+        };
+      }),
+    [visibleRows, trendKey, selectedOption],
+  );
+
+  const validPoints = series.filter((point) => point.value !== null);
+  const latestPoint = validPoints[validPoints.length - 1];
+  const previousPoint = validPoints.length > 1 ? validPoints[validPoints.length - 2] : undefined;
+  const delta =
+    latestPoint && previousPoint && latestPoint.value !== null && previousPoint.value !== null
+      ? latestPoint.value - previousPoint.value
+      : null;
+
+  const recentRows = [...visibleRows].reverse().slice(0, 10);
+  const recentScores = history.filter((row) => row.score !== null).slice(-7);
+  const positiveScores = recentScores.filter((row) => (row.score ?? 0) >= 67).length;
+  const negativeScores = recentScores.filter((row) => (row.score ?? 0) <= 33).length;
+
+  return (
+    <main className="wrap">
+      <header className="top">
+        <div className="brand">
+          <div className="logo">籌</div>
+          <div>
+            <div className="eyebrow">TAIWAN MARKET INTELLIGENCE</div>
+            <h1 className="title">台股外資籌碼監測中心</h1>
+            <div className="sub">用公開資料拆解外資現貨、期貨與借券動向</div>
+          </div>
+        </div>
+        <button className="refresh" onClick={refreshAll} disabled={loading}>
+          <RefreshCw size={14} style={{ verticalAlign: "middle", marginRight: 7 }} />
+          {loading ? "更新中…" : "重新取得資料"}
+        </button>
+      </header>
+
+      {loading && !data ? (
+        <div className="panel loading"><Activity size={24} /><p>正在讀取證交所與期交所最新資料…</p></div>
+      ) : null}
+      {err && !data ? <div className="panel error">{err}</div> : null}
+
+      {data ? (
+        <>
+          <section className="hero">
+            <div className="panel">
+              <h2>每日市場總判讀</h2>
+              <span className={`status ${data.overall}`}><i className="dot" />{LABELS[data.overall] ?? "資料不足"}</span>
+              <div className="score">{data.score === null ? "—" : data.score}<small>{data.score === null ? " 尚未評分" : " / 100"}</small></div>
+              <div className="muted">初版籌碼方向分數。只依目前可取得的現貨與期貨訊號計算，並非漲跌機率。</div>
+            </div>
+            <div className="panel">
+              <h2>資料狀態</h2>
+              <div className="reason">最新交易日：{data.tradeDate ?? "尚未確認"}</div>
+              <div className="reason">頁面取得時間：{new Date(data.fetchedAt).toLocaleString("zh-TW", { timeZone: "Asia/Taipei" })}（台北時間）</div>
+              <div className="reason">資料來源：{data.dataOrigin ?? "官方資料查詢"}；每日歷史存檔需持續累積交易日資料。</div>
+            </div>
+          </section>
+
+          <section className="metrics">
+            <MetricCard title="外資現貨買賣超（上市）" m={data.foreignCashNetShares} desc="T86 外陸資買賣超股數加總，不含外資自營商。" />
+            <MetricCard title="外資臺股期貨淨未平倉" m={data.futuresNetOi} desc="大台臺股期貨淨口數；負數代表淨空單。" />
+            <MetricCard title="全市場借券賣出餘額" m={data.securitiesLendingSellBalance} desc="借券後實際賣出、尚未回補的市場餘額；不是外資專屬。" />
+            <MetricCard title="上市市場融券餘額" m={data.marginShortBalance} desc="一般融券餘額總量；不代表外資融券部位。" />
+            <MetricCard title="加權股價指數" m={data.marketIndex} desc="證交所集中市場加權指數收盤值。" />
+          </section>
+
+          <section className="section panel trend-panel">
+            <div className="trend-heading">
+              <div>
+                <div className="eyebrow">HISTORICAL FLOW ANALYSIS</div>
+                <h2 className="trend-title">歷史籌碼趨勢分析</h2>
+                <div className="muted">用連續交易日觀察方向變化；各指標保留自己的資料日期與原始單位。</div>
+              </div>
+              <div className="history-count">
+                <strong>{historyCount}</strong>
+                <span>筆已存檔</span>
+              </div>
+            </div>
+
+            <div className="trend-controls">
+              <div className="control-group">
+                <span className="control-label">觀察期間</span>
+                <div className="segmented">
+                  {RANGES.map((days) => (
+                    <button
+                      key={days}
+                      className={range === days ? "segment active" : "segment"}
+                      onClick={() => setRange(days)}
+                      type="button"
+                    >
+                      {days} 日
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="control-group">
+                <span className="control-label">觀察指標</span>
+                <div className="trend-tabs">
+                  {TREND_OPTIONS.map((option) => (
+                    <button
+                      key={option.key}
+                      type="button"
+                      className={trendKey === option.key ? "trend-tab active" : "trend-tab"}
+                      onClick={() => setTrendKey(option.key)}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="trend-description">{selectedOption.description}</div>
+
+            <div className="trend-stats">
+              <div className="trend-stat">
+                <span>最新數值</span>
+                <strong>{formatTrendValue(latestPoint?.value ?? null, selectedOption)}</strong>
+                <small>資料日期：{formatDate(latestPoint?.date)}</small>
+              </div>
+              <div className="trend-stat">
+                <span>與前一筆已存檔快照比較</span>
+                <strong className={delta === null ? "" : delta > 0 ? "delta-up" : delta < 0 ? "delta-down" : ""}>
+                  {delta === null
+                    ? "尚無可比較資料"
+                    : `${delta > 0 ? "+" : ""}${formatTrendValue(delta, selectedOption)}`}
+                </strong>
+                <small>{previousPoint ? `前一筆：${previousPoint.date}` : "累積第二筆資料後即可比較"}</small>
+              </div>
+              <div className="trend-stat">
+                <span>目前期間有效資料</span>
+                <strong>{validPoints.length} / {visibleRows.length} 筆</strong>
+                <small>依所選指標的有效數值計算</small>
+              </div>
+            </div>
+
+            <div className="chart-wrap">
+              {series.length > 0 ? (
+                <ResponsiveContainer width="100%" height={300}>
+                  <LineChart data={series} margin={{ top: 12, right: 18, left: 8, bottom: 6 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" />
+                    <XAxis
+                      dataKey="date"
+                      tick={{ fontSize: 11, fill: "#9aabc1" }}
+                      tickFormatter={(value) => String(value).slice(5)}
+                      minTickGap={22}
+                    />
+                    <YAxis
+                      domain={trendKey === "score" ? [0, 100] : ["auto", "auto"]}
+                      tick={{ fontSize: 11, fill: "#9aabc1" }}
+                      tickFormatter={(value) => Number(value).toLocaleString("zh-TW")}
+                      width={68}
+                    />
+                    {trendKey !== "score" ? <ReferenceLine y={0} stroke="#8596ac" strokeDasharray="5 5" /> : null}
+                    <Tooltip
+                      labelFormatter={(value) => `資料日期：${value}`}
+                      formatter={(value) => [formatTrendValue(Number(value), selectedOption), selectedOption.label]}
+                      contentStyle={{ background: "#111e30", border: "1px solid #40536d", borderRadius: 10, color: "#edf4fc" }}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey="value"
+                      name={selectedOption.label}
+                      stroke={selectedOption.color}
+                      strokeWidth={2.5}
+                      dot={{ r: 4, fill: selectedOption.color, strokeWidth: 0 }}
+                      activeDot={{ r: 6 }}
+                      connectNulls={false}
+                      isAnimationActive={false}
+                    />
+                  </LineChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="empty-chart">尚無可繪製的歷史數值。</div>
+              )}
+            </div>
+
+            {validPoints.length < 2 ? (
+              <div className="history-notice">
+                <strong>趨勢資料正在累積中</strong>
+                <span>
+                  目前只有 {validPoints.length} 筆有效觀察值。至少累積兩個不同交易日，才能看出變化方向；目前顯示的是已存檔的真實數值，不以假資料補線。
+                </span>
+              </div>
+            ) : (
+              <div className="history-notice">
+                <strong>解讀提醒</strong>
+                <span>
+                  圖表比較的是連續已存檔快照，不保證每筆都是相鄰交易日。指標上升或下降代表數值變化，不應單獨視為買進或賣出訊號。
+                </span>
+              </div>
+            )}
+
+            <div className="recent-heading">
+              <h3>最近已存檔資料</h3>
+              <span>顯示最新 10 筆；表格數值依目前選取指標切換</span>
+            </div>
+            <div className="table-scroll">
+              <table className="history-table">
+                <thead>
+                  <tr>
+                    <th>存檔交易日</th>
+                    <th>指標資料日期</th>
+                    <th>{selectedOption.label}</th>
+                    <th>方向分數</th>
+                    <th>市場判讀</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentRows.map((row) => {
+                    const raw = rawTrendValue(row, trendKey);
+                    const value = scaledValue(raw, selectedOption);
+                    return (
+                      <tr key={row.trade_date}>
+                        <td>{row.trade_date}</td>
+                        <td>{trendDate(row, trendKey)}</td>
+                        <td>{formatTrendValue(value, selectedOption)}</td>
+                        <td>{row.score === null ? "—" : `${row.score} / 100`}</td>
+                        <td><span className={`status compact ${row.overall}`}>{LABELS[row.overall] ?? "資料不足"}</span></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {recentRows.length === 0 ? <div className="empty-chart">目前沒有歷史存檔。</div> : null}
+            </div>
+
+            {historyError ? <div className="error history-error">歷史資料讀取提醒：{historyError}</div> : null}
+            {!historyConfigured ? <div className="error history-error">歷史資料庫尚未完成設定。</div> : null}
+          </section>
+
+          <section className="section">
+            <h2 className="sectionTitle">最近方向摘要</h2>
+            <div className="cols">
+              <div className="panel">
+                <h2>最近七筆已評分快照</h2>
+                <div className="recent-direction">
+                  <div className="direction-item">
+                    <strong>{positiveScores}</strong>
+                    <span>偏多</span>
+                  </div>
+                  <div className="direction-item">
+                    <strong>{recentScores.filter((row) => row.score !== null && row.score > 33 && row.score < 67).length}</strong>
+                    <span>中性</span>
+                  </div>
+                  <div className="direction-item">
+                    <strong>{negativeScores}</strong>
+                    <span>偏空</span>
+                  </div>
+                </div>
+                <div className="muted">統計最近最多七筆有分數的存檔快照；目前共 {recentScores.length} 筆。這是歷史分類次數，不是未來走勢預測。</div>
+              </div>
+              <div className="panel">
+                <h2>趨勢觀察原則</h2>
+                <div className="reason"><TrendingUp size={14} style={{ verticalAlign: "middle", marginRight: 7 }} />現貨與期貨方向一致時，訊號較有一致性，但仍需搭配連續資料觀察。</div>
+                <div className="reason"><TrendingDown size={14} style={{ verticalAlign: "middle", marginRight: 7 }} />借券賣出與融券是不同制度的市場資料，不可直接當成外資空單。</div>
+                <div className="muted">方向分數為簡化觀察指標，尚未經過歷史回測校準；資料日期不一致時應分開閱讀。</div>
+              </div>
+            </div>
+          </section>
+
+          <section className="section">
+            <h2 className="sectionTitle">今日結論：判斷理由</h2>
+            <div className="cols">
+              <div className="panel">
+                <h2>支持判斷的證據</h2>
+                {data.reasons.length ? data.reasons.map((item, index) => <div className="reason" key={index}>{item}</div>) : <div className="muted">資料不足，暫無可用理由。</div>}
+              </div>
+              <div className="panel">
+                <h2>風險與解讀限制</h2>
+                {data.cautions.length ? data.cautions.map((item, index) => <div className="caution" key={index}>{item}</div>) : <div className="muted">目前無額外警示。</div>}
+              </div>
+            </div>
+          </section>
+
+          <section className="section panel">
+            <h2>資料來源與查核</h2>
+            {data.sources.map((source) => (
+              <div className="source" key={source.url}>
+                <ExternalLink size={12} style={{ verticalAlign: "middle", marginRight: 7 }} />
+                <a href={source.url} target="_blank" rel="noreferrer">{source.label}</a>
+              </div>
+            ))}
+            <div className="disclaimer">資料更新時間可能受交易所公告時程、休市日及資料傳輸影響。各項指標必須先確認資料日期一致，才可比較。借券賣出餘額與融券餘額皆不能直接視為外資空單。</div>
+          </section>
+        </>
+      ) : null}
+
+      <footer className="footer">
+        研究與教育用途。本網站依公開交易所資料整理籌碼訊號，不構成投資建議、買賣指示或報酬保證。外資是多個機構的合計，無法僅憑公開淨部位確認其個別交易目的。
+        <br />台股外資籌碼監測中心｜歷史趨勢分析版
+      </footer>
+    </main>
+  );
+}
