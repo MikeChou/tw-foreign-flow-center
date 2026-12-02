@@ -62,8 +62,8 @@ async function mockFetch(input) {
 
   if (url.pathname.endsWith("/t187ap03_L")) {
     return response([
-      { "公司代號": "2330", "公司簡稱": "台積電", "產業別": "半導體業" },
-      { "公司代號": "2317", "公司簡稱": "鴻海", "產業別": "其他電子業" },
+      { "公司代號": "2330", "公司簡稱": "台積電", "產業別": "24" },
+      { "公司代號": "2317", "公司簡稱": "鴻海", "產業別": "31" },
     ]);
   }
 
@@ -104,7 +104,7 @@ async function mockFetch(input) {
 
   if (url.pathname.endsWith("/tpex_mainboard_daily_close_quotes")) {
     return response([
-      { Date: tpexDate, SecuritiesCompanyCode: "6488", CompanyName: "環球晶", Close: "500", Change: "5", TradingShares: "10,000" },
+      { " Date ": tpexDate, " SecuritiesCompanyCode ": "6488", CompanyName: "環球晶", " Close ": "500", Change: "5", " TradingShares ": "10,000" },
       { Date: tpexDate, SecuritiesCompanyCode: "5274", CompanyName: "信驊", Close: "3,000", Change: "-30", TradingShares: "5,000" },
     ]);
   }
@@ -162,6 +162,14 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(otc.netShares, 200);
   assert.equal(listed.priceAsOf, expectedDate);
   assert.equal(otc.priceAsOf, expectedDate);
+  assert.equal(otc.quoteSourceAsOf, expectedDate);
+  assert.equal(otc.quoteStatus, "matched");
+  assert.equal(otc.pricedStockCount, 2);
+  assert.equal(listed.quoteStatus, "matched");
+  assert.equal(listed.topBuys.find((stock) => stock.code === "2330").industry, "半導體業");
+  assert.equal(listed.topSells.find((stock) => stock.code === "2317").industry, "其他電子業");
+  assert.equal(otc.topBuys.find((stock) => stock.code === "6488").estimatedNetAmount, 250000);
+  assert.ok(matching.foreignSectorFlows.some((sector) => sector.industry === "半導體業"));
 
   assert.equal(matching.foreignFlowBreadth.asOf, expectedDate);
   assert.equal(matching.foreignFlowBreadth.stockCount, 4);
