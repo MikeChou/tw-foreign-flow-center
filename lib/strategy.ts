@@ -38,6 +38,7 @@ export type StrategyBrief = {
   cards: StrategyCard[];
   topSectors: ForeignSectorFlow[];
   weakSectors: ForeignSectorFlow[];
+  sectorRankingBasis: "estimated-net-flow" | "net-buy-breadth" | "unavailable";
   topBuys: ForeignStockFlow[];
   topSells: ForeignStockFlow[];
 };
@@ -212,6 +213,7 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
   card: StrategyCard;
   topSectors: ForeignSectorFlow[];
   weakSectors: ForeignSectorFlow[];
+  rankingBasis: "estimated-net-flow" | "net-buy-breadth" | "unavailable";
 } {
   if (!sectors.length || !breadth || breadth.stockCount === 0) {
     const marketEvidence = marketFlows.flatMap((market) => {
@@ -241,27 +243,48 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
       },
       topSectors:[],
       weakSectors:[],
+      rankingBasis:"unavailable",
     };
   }
 
-  const hasEstimatedValues = sectors.some(sector=>sector.estimatedNetAmount!==null);
-  const ranked = [...sectors].filter(sector=>sector.stockCount>=2).sort((a,b)=>{
-    if (hasEstimatedValues) return (b.estimatedNetAmount ?? -Infinity)-(a.estimatedNetAmount ?? -Infinity);
-    return b.netBuyRatio-a.netBuyRatio;
-  });
-  const topSectors=ranked.slice(0,3);
-  const weakSectors=ranked.slice(-3).reverse();
+  const eligibleSectors = [...sectors].filter(sector=>sector.stockCount>=2);
+  const pricedSectors = eligibleSectors.filter(sector=>sector.estimatedNetAmount!==null);
+  const hasEstimatedValues = pricedSectors.length > 0;
+  const rankingBasis = hasEstimatedValues ? "estimated-net-flow" as const : "net-buy-breadth" as const;
+  const comparableSectors = hasEstimatedValues ? pricedSectors : eligibleSectors;
+  const topSectors = comparableSectors
+    .filter(sector=>hasEstimatedValues
+      ? (sector.estimatedNetAmount ?? 0) > 0
+      : sector.netBuyCount > sector.netSellCount)
+    .sort((a,b)=>hasEstimatedValues
+      ? (b.estimatedNetAmount ?? 0)-(a.estimatedNetAmount ?? 0)
+      : b.netBuyRatio-a.netBuyRatio)
+    .slice(0,3);
+  const weakSectors = comparableSectors
+    .filter(sector=>hasEstimatedValues
+      ? (sector.estimatedNetAmount ?? 0) < 0
+      : sector.netSellCount > sector.netBuyCount)
+    .sort((a,b)=>hasEstimatedValues
+      ? (a.estimatedNetAmount ?? 0)-(b.estimatedNetAmount ?? 0)
+      : a.netBuyRatio-b.netBuyRatio)
+    .slice(0,3);
   const historicalSectorDays=history.filter(row=>Array.isArray(row.payload?.foreignSectorFlows) && row.payload!.foreignSectorFlows!.length>0).length;
 
   const topEvidence=topSectors.length
-    ? topSectors.map(sector=>`${sector.industry}（${sector.netBuyCount}/${sector.stockCount} 檔淨買超；${hasEstimatedValues && sector.estimatedNetAmount!==null ? `估算淨流入 ${Math.round(sector.estimatedNetAmount).toLocaleString("zh-TW")} 元` : `買超家數比 ${formatPct(sector.netBuyRatio)}`}）`)
-    : ["尚無符合條件的產業分組。"];
+    ? topSectors.map(sector=>`${sector.industry}（${sector.netBuyCount}/${sector.stockCount} 檔淨買超；${hasEstimatedValues ? `估算淨流入 ${Math.round(sector.estimatedNetAmount ?? 0).toLocaleString("zh-TW")} 元` : `淨買超家數較多，買超比 ${formatPct(sector.netBuyRatio)}`}）`)
+    : ["目前沒有符合條件的明確淨流入／淨買超產業。"];
   return {
     card:{
       id:"rotation",
       title:"產業輪動與個股選擇",
-      headline:hasEstimatedValues?"已有單日產業資金分布，輪動仍待多日確認":"已有單日產業買賣廣度，尚無可比估算金額",
-      tone:"neutral",
+      headline:topSectors.length>0 && weakSectors.length>0
+        ? "產業出現分化：部分產業淨流入、部分產業淨流出"
+        : topSectors.length>0
+          ? (hasEstimatedValues ? "部分產業出現估算淨流入" : "部分產業淨買超家數較多")
+          : weakSectors.length>0
+            ? (hasEstimatedValues ? "多數可估算產業呈淨流出" : "部分產業淨賣超家數較多")
+            : "產業買賣分布尚未形成明確方向",
+      tone:topSectors.length>0 && weakSectors.length>0?"warning":weakSectors.length>0?"bearish":"neutral",
       confidence:historicalSectorDays>=5?"medium":"low",
       evidence:[
         ...topEvidence,
@@ -278,6 +301,7 @@ function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth 
     },
     topSectors,
     weakSectors,
+    rankingBasis,
   };
 }
 
@@ -301,6 +325,7 @@ export function buildStrategyBrief(input:{
     ],
     topSectors:rotation.topSectors,
     weakSectors:rotation.weakSectors,
+    sectorRankingBasis:rotation.rankingBasis,
     topBuys:input.topBuys ?? [],
     topSells:input.topSells ?? [],
   };
