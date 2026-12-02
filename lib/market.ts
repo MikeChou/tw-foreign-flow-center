@@ -50,8 +50,8 @@ export type ForeignMarketBreadth = {
   pricedStockCount: number;
   industryClassifiedCount: number;
   priceAsOf: string | null;
-  quoteSourceAsOf: string | null;
-  quoteStatus: "matched" | "date-mismatch" | "unavailable" | "no-valid-price-rows" | "partial-coverage";
+  quoteSourceAsOf?: string | null;
+  quoteStatus?: "matched" | "date-mismatch" | "unavailable" | "no-valid-price-rows" | "partial-coverage";
 };
 
 export type ForeignMarketFlowSnapshot = ForeignMarketBreadth & {
