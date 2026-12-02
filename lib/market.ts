@@ -282,7 +282,7 @@ async function getTpexInstitutionalJson(): Promise<any> {
     } catch (error: unknown) {
       lastError = error;
       const message = error instanceof Error ? error.message : "未知網路錯誤";
-      const statusMatch = message.match(/\\bHTTP\\s+(\\d{3})\\b/i);
+      const statusMatch = message.match(/\bHTTP\s+(\d{3})\b/i);
       const status = statusMatch ? Number(statusMatch[1]) : null;
       const retryable = status === null
         || status === 408
