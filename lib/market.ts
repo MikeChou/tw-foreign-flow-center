@@ -14,8 +14,8 @@ export type ForeignStockFlow = {
   code: string;
   name: string;
   industry: string;
-  buyShares: number;
-  sellShares: number;
+  buyShares: number | null;
+  sellShares: number | null;
   netShares: number;
   tradeVolume: number | null;
   closePrice: number | null;
@@ -486,7 +486,7 @@ async function enrichForeignMarkets(
     const pricedStockCount=group.reduce((sum,item)=>sum+item.pricedStockCount,0);
     const estimatesAvailable=group.every(item=>item.estimatedNetAmount!==null);
     return {
-      market:"合併",
+      market:"合併" as const,
       industry,
       stockCount,
       netBuyCount,
