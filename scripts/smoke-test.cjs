@@ -22,8 +22,17 @@ async function mockFetch(input) {
   if (url.pathname.endsWith('/T86')) {
     return response({
       date,
-      fields: ['證券代號', '外陸資買賣超股數(不含外資自營商)'],
-      data: [['2330', '1,000'], ['2317', '-200']],
+      fields: [
+        '證券代號',
+        '證券名稱',
+        '外陸資買進股數(不含外資自營商)',
+        '外陸資賣出股數(不含外資自營商)',
+        '外陸資買賣超股數(不含外資自營商)',
+      ],
+      data: [
+        ['2330', '台積電', '2,000', '1,000', '1,000'],
+        ['2317', '鴻海', '500', '700', '-200'],
+      ],
     });
   }
   if (url.pathname.endsWith('/TWT93U')) {
@@ -72,6 +81,11 @@ vm.runInNewContext(compiled, sandbox, { filename: 'market.transpiled.cjs' });
   const matching = await buildSnapshot();
   assert.equal(matching.tradeDate, `${currentDate.slice(0, 4)}-${currentDate.slice(4, 6)}-${currentDate.slice(6, 8)}`);
   assert.equal(matching.foreignCashNetShares.value, 800);
+  assert.equal(matching.foreignFlowBreadth.stockCount, 2);
+  assert.equal(matching.foreignFlowBreadth.netBuyStocks, 1);
+  assert.equal(matching.foreignFlowBreadth.netSellStocks, 1);
+  assert.equal(matching.topForeignBuys[0].code, '2330');
+  assert.equal(matching.topForeignSells[0].code, '2317');
   assert.equal(matching.futuresNetOi.value, -1200);
   assert.equal(matching.securitiesLendingSellBalance.value, 8000);
   assert.equal(matching.securitiesLendingSellBalance.unit, '股');
