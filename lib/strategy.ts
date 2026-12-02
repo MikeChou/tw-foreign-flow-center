@@ -1,0 +1,276 @@
+import type {
+  ForeignFlowBreadth,
+  ForeignSectorFlow,
+  ForeignStockFlow,
+  Metric,
+} from "@/lib/market";
+
+export type StrategyConfidence = "low" | "medium" | "high" | "unavailable";
+export type StrategyTone = "bullish" | "bearish" | "warning" | "neutral" | "unavailable";
+
+export type StrategyCard = {
+  id: "directional" | "hedging" | "rotation";
+  title: string;
+  headline: string;
+  tone: StrategyTone;
+  confidence: StrategyConfidence;
+  evidence: string[];
+  alternativeExplanations: string[];
+  watchNext: string[];
+};
+
+export type StrategyHistoryRow = {
+  trade_date: string;
+  payload?: {
+    foreignCashNetShares?: { value?: number | null; asOf?: string | null };
+    foreignFlowBreadth?: ForeignFlowBreadth;
+    foreignSectorFlows?: ForeignSectorFlow[];
+  };
+};
+
+export type StrategyBrief = {
+  cards: StrategyCard[];
+  topSectors: ForeignSectorFlow[];
+  weakSectors: ForeignSectorFlow[];
+  topBuys: ForeignStockFlow[];
+  topSells: ForeignStockFlow[];
+};
+
+function confidenceForContinuity(signs: number[]): StrategyConfidence {
+  const valid = signs.filter((value) => value !== 0);
+  if (valid.length < 3) return "low";
+  const positive = valid.filter((value) => value > 0).length;
+  const negative = valid.filter((value) => value < 0).length;
+  const dominant = Math.max(positive, negative) / valid.length;
+  if (valid.length >= 10 && dominant >= 0.8) return "high";
+  if (valid.length >= 5 && dominant >= 0.7) return "medium";
+  return "low";
+}
+
+function latestFlowSigns(history: StrategyHistoryRow[], currentValue: number | null): number[] {
+  const values = history
+    .map((row) => row.payload?.foreignCashNetShares?.value)
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value))
+    .slice(-4);
+  if (currentValue !== null && Number.isFinite(currentValue)) values.push(currentValue);
+  return values.map((value) => value > 0 ? 1 : value < 0 ? -1 : 0);
+}
+
+function formatPct(value: number | null, digits = 1) {
+  return value === null ? "資料不足" : `${(value * 100).toFixed(digits)}%`;
+}
+
+function directionalCard(
+  cash: Metric,
+  breadth: ForeignFlowBreadth | null | undefined,
+  history: StrategyHistoryRow[],
+): StrategyCard {
+  const value = cash.value;
+  if (value === null || !breadth || breadth.stockCount === 0 || breadth.netBuyRatio === null || breadth.netSellRatio === null) {
+    return {
+      id: "directional",
+      title: "方向性布局",
+      headline: "個股廣度資料不足，暫不辨識",
+      tone: "unavailable",
+      confidence: "unavailable",
+      evidence: ["尚未取得完整 T86 個股買賣超清單或資料欄位。"],
+      alternativeExplanations: ["資料來源尚未完成，不應以大盤總買賣超取代個股分布。"],
+      watchNext: ["確認 T86 個股資料日期與成交資料日期。", "累積至少三個不同交易日後，再判斷買賣方向是否持續。"],
+    };
+  }
+
+  const buyRatio = breadth.netBuyRatio;
+  const sellRatio = breadth.netSellRatio;
+  const signs = latestFlowSigns(history, value);
+  const confidence = confidenceForContinuity(signs);
+  const netLabel = value > 0 ? "全體外陸資淨買超" : value < 0 ? "全體外陸資淨賣超" : "全體外陸資接近平衡";
+  let headline = "個股分化，較像選擇性布局";
+  let tone: StrategyTone = "neutral";
+  if (value > 0 && buyRatio >= 0.6) {
+    headline = "廣泛型買進布局訊號";
+    tone = "bullish";
+  } else if (value < 0 && sellRatio >= 0.6) {
+    headline = "廣泛型賣出訊號";
+    tone = "bearish";
+  } else if (value > 0 && sellRatio >= 0.55) {
+    headline = "少數股票主導淨買超";
+    tone = "warning";
+  } else if (value < 0 && buyRatio >= 0.55) {
+    headline = "少數股票主導淨賣超";
+    tone = "warning";
+  }
+
+  return {
+    id: "directional",
+    title: "方向性布局",
+    headline,
+    tone,
+    confidence,
+    evidence: [
+      `${netLabel} ${Math.abs(value).toLocaleString("zh-TW")} 股。`,
+      `T86 有效個股 ${breadth.stockCount.toLocaleString("zh-TW")} 檔；淨買超 ${breadth.netBuyStocks} 檔（${formatPct(buyRatio)}），淨賣超 ${breadth.netSellStocks} 檔（${formatPct(sellRatio)}）。`,
+      `可用連續方向樣本：${signs.length} 個交易日；目前可信程度：${confidence === "low" ? "低，仍需累積" : confidence === "medium" ? "中，初步連續性" : "高，方向較一致"}。`,
+    ],
+    alternativeExplanations: [
+      "單日淨買賣可能受大型權值股、指數調整、ETF 申贖或單一事件影響，不能直接當作整體長期看法。",
+      "外陸資是彙總資料，無法辨識不同外資機構彼此相反的交易。",
+    ],
+    watchNext: [
+      "觀察同方向是否延續至少三至五個交易日。",
+      "查看淨買賣超前列個股是否持續重複出現，而不只是單日排名。",
+    ],
+  };
+}
+
+function hedgingCard(cash: Metric, futures: Metric): StrategyCard {
+  if (cash.value === null || futures.value === null || !cash.asOf || cash.asOf !== futures.asOf) {
+    return {
+      id: "hedging",
+      title: "避險與對沖",
+      headline: "現貨與期貨日期未對齊，暫不判讀",
+      tone: "unavailable",
+      confidence: "unavailable",
+      evidence: [
+        `現貨日期：${cash.asOf ?? "未取得"}；期貨日期：${futures.asOf ?? "未取得"}。`,
+      ],
+      alternativeExplanations: ["資料日期不同時，方向差異可能只是發布時間差，不能當成避險訊號。"],
+      watchNext: ["待兩個官方來源更新至相同交易日後，再比較部位方向。"],
+    };
+  }
+
+  const cashSign = cash.value > 0 ? 1 : cash.value < 0 ? -1 : 0;
+  const futuresSign = futures.value > 0 ? 1 : futures.value < 0 ? -1 : 0;
+  if (cashSign !== 0 && futuresSign !== 0 && cashSign !== futuresSign) {
+    return {
+      id: "hedging",
+      title: "避險與對沖",
+      headline: "現貨與期貨方向背離：存在避險／跨市場配置可能",
+      tone: "warning",
+      confidence: "low",
+      evidence: [
+        `現貨淨買賣超：${cash.value.toLocaleString("zh-TW")} 股。`,
+        `臺股期貨未平倉淨額：${futures.value.toLocaleString("zh-TW")} 口。`,
+        `兩項資料日期一致：${cash.asOf}。`,
+      ],
+      alternativeExplanations: [
+        "方向背離可能是現貨持有搭配期貨避險，也可能是套利、跨市場配置或不同投資人部位互相抵銷。",
+        "期貨淨未平倉是部位存量，不等於當日新增加的空單或多單。",
+      ],
+      watchNext: [
+        "追蹤期貨淨未平倉相較前一交易日的變化。",
+        "確認現貨買賣超是否集中於特定個股或產業。",
+      ],
+    };
+  }
+
+  if (cashSign === 0 || futuresSign === 0) {
+    return {
+      id: "hedging",
+      title: "避險與對沖",
+      headline: "其中一項方向接近平衡，暫無明確組合",
+      tone: "neutral",
+      confidence: "low",
+      evidence: [`現貨：${cash.value.toLocaleString("zh-TW")} 股；期貨淨未平倉：${futures.value.toLocaleString("zh-TW")} 口。`],
+      alternativeExplanations: ["單一市場接近平衡，可能是換倉、短期調整或不同機構交易互相抵銷。"],
+      watchNext: ["觀察下一交易日兩種部位是否形成持續方向。"],
+    };
+  }
+
+  return {
+    id: "hedging",
+    title: "避險與對沖",
+    headline: cashSign > 0 ? "現貨與期貨同向偏多" : "現貨與期貨同向偏空",
+    tone: cashSign > 0 ? "bullish" : "bearish",
+    confidence: "low",
+    evidence: [
+      `現貨淨買賣超：${cash.value.toLocaleString("zh-TW")} 股。`,
+      `臺股期貨未平倉淨額：${futures.value.toLocaleString("zh-TW")} 口。`,
+      `兩項資料日期一致：${cash.asOf}。`,
+    ],
+    alternativeExplanations: ["同向只能說明公開的兩項部位方向一致，不能證明沒有其他選擇權、海外期貨或個股避險部位。"],
+    watchNext: ["比較期貨淨未平倉的日變化，並追蹤現貨是否持續同方向。"],
+  };
+}
+
+function rotationCard(sectors: ForeignSectorFlow[], breadth: ForeignFlowBreadth | null | undefined, history: StrategyHistoryRow[]): {
+  card: StrategyCard;
+  topSectors: ForeignSectorFlow[];
+  weakSectors: ForeignSectorFlow[];
+} {
+  if (!sectors.length || !breadth || breadth.stockCount === 0) {
+    return {
+      card: {
+        id: "rotation",
+        title: "產業輪動與個股選擇",
+        headline: "尚無足夠個股產業資料",
+        tone: "unavailable",
+        confidence: "unavailable",
+        evidence: ["尚未取得可配對的 T86 個股資料與產業分類。"],
+        alternativeExplanations: ["未分類資料不能用來推定產業資金流向。"],
+        watchNext: ["確認產業分類及個股資料日期。"],
+      },
+      topSectors:[],
+      weakSectors:[],
+    };
+  }
+
+  const hasEstimatedValues = sectors.some(sector=>sector.estimatedNetAmount!==null);
+  const ranked = [...sectors].filter(sector=>sector.stockCount>=2).sort((a,b)=>{
+    if (hasEstimatedValues) return (b.estimatedNetAmount ?? -Infinity)-(a.estimatedNetAmount ?? -Infinity);
+    return b.netBuyRatio-a.netBuyRatio;
+  });
+  const topSectors=ranked.slice(0,3);
+  const weakSectors=ranked.slice(-3).reverse();
+  const historicalSectorDays=history.filter(row=>Array.isArray(row.payload?.foreignSectorFlows)).length;
+
+  const topEvidence=topSectors.length
+    ? topSectors.map(sector=>`${sector.industry}（${sector.netBuyCount}/${sector.stockCount} 檔淨買超；${hasEstimatedValues && sector.estimatedNetAmount!==null ? `估算淨流入 ${Math.round(sector.estimatedNetAmount).toLocaleString("zh-TW")} 元` : `買超家數比 ${formatPct(sector.netBuyRatio)}`}）`)
+    : ["尚無符合條件的產業分組。"];
+  return {
+    card:{
+      id:"rotation",
+      title:"產業輪動與個股選擇",
+      headline:hasEstimatedValues?"已有單日產業資金分布，輪動仍待多日確認":"已有單日產業買賣廣度，尚無可比估算金額",
+      tone:"neutral",
+      confidence:historicalSectorDays>=5?"medium":"low",
+      evidence:[
+        ...topEvidence,
+        `可用歷史產業快照：${historicalSectorDays} 日。`,
+      ],
+      alternativeExplanations:[
+        "單日產業排名可能受大型股或單一事件左右，不等於資金已持續轉入該產業。",
+        "估算淨流入是以淨買賣股數乘收盤價近似，不是交易所公布的外資實際成交金額。",
+      ],
+      watchNext:[
+        "觀察前三名產業是否連續多日維持淨買超。",
+        "比對產業中個股的外資買賣超、成交量與股價反應是否一致。",
+      ],
+    },
+    topSectors,
+    weakSectors,
+  };
+}
+
+export function buildStrategyBrief(input:{
+  cash:Metric;
+  futures:Metric;
+  breadth?:ForeignFlowBreadth|null;
+  sectors?:ForeignSectorFlow[];
+  topBuys?:ForeignStockFlow[];
+  topSells?:ForeignStockFlow[];
+  history?:StrategyHistoryRow[];
+}):StrategyBrief {
+  const history=input.history ?? [];
+  const rotation=rotationCard(input.sectors ?? [],input.breadth,history);
+  return {
+    cards:[
+      directionalCard(input.cash,input.breadth,history),
+      hedgingCard(input.cash,input.futures),
+      rotation.card,
+    ],
+    topSectors:rotation.topSectors,
+    weakSectors:rotation.weakSectors,
+    topBuys:input.topBuys ?? [],
+    topSells:input.topSells ?? [],
+  };
+}
