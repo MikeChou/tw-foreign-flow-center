@@ -5,6 +5,7 @@ const path = require("node:path");
 const page = fs.readFileSync(path.join(__dirname, "../app/page.tsx"), "utf8");
 const css = fs.readFileSync(path.join(__dirname, "../app/globals.css"), "utf8");
 
+assert.match(page, /reasonCode !== "date-mismatch" && issue.reasonCode !== "source-unavailable"/);
 assert.match(page, /visibleCurrentQuoteIssues\s*=\s*currentQuoteIssues\.slice\(0,\s*10\)/);
 assert.match(page, /overflowCurrentQuoteIssues\s*=\s*currentQuoteIssues\.slice\(10\)/);
 assert.match(page, /<details className="issue-details">/);

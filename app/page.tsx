@@ -397,6 +397,7 @@ export default function Home() {
   const currentQuoteIssues = useMemo(
     () => (data?.foreignMarketFlows ?? [])
       .flatMap((market) => market.unmatchedStocks ?? [])
+      .filter((issue) => issue.reasonCode !== "date-mismatch" && issue.reasonCode !== "source-unavailable")
       .sort((a, b) =>
         Math.abs(b.netShares) - Math.abs(a.netShares)
         || a.market.localeCompare(b.market)

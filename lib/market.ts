@@ -1,7 +1,7 @@
 export type Signal = "bullish" | "neutral" | "bearish" | "unavailable";
 
 // Increment when a data-shape or interpretation change makes older stored snapshots unsafe to reuse.
-export const SNAPSHOT_SCHEMA_VERSION = 6 as const;
+export const SNAPSHOT_SCHEMA_VERSION = 7 as const;
 export type Metric = {
   value: number | null;
   unit: string;

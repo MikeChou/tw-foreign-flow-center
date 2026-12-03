@@ -192,6 +192,7 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 3 }), false);
   assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 4 }), false);
   assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 5 }), false);
+  assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 6 }), false);
   const legacySnapshot = { ...matching };
   delete legacySnapshot.snapshotSchemaVersion;
   assert.equal(hasCurrentSnapshotSchema(legacySnapshot), false);
