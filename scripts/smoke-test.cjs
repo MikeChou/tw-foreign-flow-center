@@ -324,6 +324,7 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   const otcUnavailable = await buildSnapshot();
   const otcUnavailableMarket = otcUnavailable.foreignMarketFlows.find((market) => market.market === "上櫃");
   assert.equal(otcUnavailableMarket.quoteStatus, "unavailable");
+  assert.equal(otcUnavailableMarket.unmatchedStocks.length, 0, "an unavailable market feed must not become one issue per stock");
   assert.match(otcUnavailableMarket.quoteDiagnostic, /HTTP 403/);
   tpexLegacyShouldFail = false;
   tpexOpenApiShouldFail = false;
@@ -360,6 +361,7 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   const otcMismatchMarket = otcQuoteMismatch.foreignMarketFlows.find((market) => market.market === "上櫃");
   assert.equal(otcMismatchMarket.quoteStatus, "date-mismatch");
   assert.equal(otcMismatchMarket.quoteSourceAsOf, `${Number(currentDate.slice(0,4))-1}-${currentDate.slice(4,6)}-${currentDate.slice(6,8)}`);
+  assert.equal(otcMismatchMarket.unmatchedStocks.length, 0, "a market-wide date mismatch must not become one issue per stock");
   assert.equal(otcQuoteMismatch.foreignSectorFlows.every((sector) => sector.estimatedNetAmount === null), true);
 
   taifexDate = currentDate;

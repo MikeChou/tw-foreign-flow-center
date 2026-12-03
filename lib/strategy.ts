@@ -587,6 +587,10 @@ function buildPersistenceResearch(input:{
     for (const date of dates) {
       const snapshot=byDate.get(date);
       for (const issue of snapshot?.unmatchedStocks ?? []) {
+        // These codes describe a whole market feed/date problem, not a fault
+        // attributable to an individual stock. Older snapshots may still
+        // contain one repeated row per stock, so filter them here as well.
+        if (issue.reasonCode === "date-mismatch" || issue.reasonCode === "source-unavailable") continue;
         const key=market+":"+issue.code;
         const stat=quoteIssueStats.get(key) ?? {
           market,

@@ -704,7 +704,16 @@ function buildMarketFlowSnapshot(
       : pricedCount / enriched.length < 0.8 ? "partial-coverage"
       : "matched";
 
-  const unmatchedStocks:UnmatchedQuoteStock[] = enriched
+  // Date mismatch / unavailable feeds are market-wide conditions. Keep those
+  // visible in quoteStatus + source dates, but do not manufacture one false
+  // stock-level issue for every symbol in the market.
+  const hasMarketWideQuoteFailure =
+    quoteStatus === "date-mismatch" ||
+    quoteStatus === "unavailable" ||
+    quoteStatus === "no-valid-price-rows";
+  const unmatchedStocks:UnmatchedQuoteStock[] = hasMarketWideQuoteFailure
+    ? []
+    : enriched
     .filter((stock)=>stock.closePrice===null)
     .map((stock)=>{
       let reasonCode:QuoteIssueReason;

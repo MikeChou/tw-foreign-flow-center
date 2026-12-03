@@ -338,6 +338,15 @@ const quoteGap = {
   reasonCode:"source-row-missing",
   reason:"行情來源未回傳此代號；可能是當日無成交、停牌、代號差異或來源缺列，仍需核對。",
 };
+const marketWideDateMismatch = {
+  market:"上市",
+  code:"1101",
+  name:"台泥",
+  industry:"水泥工業",
+  netShares:100000,
+  reasonCode:"date-mismatch",
+  reason:"行情來源日 2026-11-24 與外資資料日 2026-11-25 不一致，為避免錯配而不使用。",
+};
 const persistenceHistory = [];
 const dates = ["2026-11-25","2026-11-26","2026-11-27","2026-11-30","2026-12-01"];
 for (const date of dates) {
@@ -354,7 +363,7 @@ for (const date of dates) {
         sector("合併","金融業",8,1,7,-700000,-800000000),
       ],
       foreignMarketFlows:[
-        marketSnapshot("上市",date,[listedBuy],[listedSell],[]),
+        marketSnapshot("上市",date,[listedBuy],[listedSell],[],[marketWideDateMismatch]),
         marketSnapshot("上櫃",date,[otcBuy],[otcSell],[],[quoteGap]),
       ],
     },
@@ -399,6 +408,11 @@ assert.equal(trackedQuoteGap.observedDays,5);
 assert.equal(trackedQuoteGap.currentlyUnmatched,true);
 assert.equal(trackedQuoteGap.firstSeenDate,"2026-11-25");
 assert.equal(trackedQuoteGap.lastSeenDate,"2026-12-01");
+assert.equal(
+  persistenceBrief.persistence.quoteIssues.some((item)=>item.code==="1101"),
+  false,
+  "a market-wide date mismatch should not be tracked as an individual stock issue",
+);
 
 const recoveredQuoteGapBrief = buildStrategyBrief({
   cash:metric(1000000000,"2026-12-01"),

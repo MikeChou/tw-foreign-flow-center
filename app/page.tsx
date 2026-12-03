@@ -406,6 +406,9 @@ export default function Home() {
   );
   const visibleCurrentQuoteIssues = currentQuoteIssues.slice(0, 10);
   const overflowCurrentQuoteIssues = currentQuoteIssues.slice(10);
+  const historicalQuoteIssues = strategyBrief?.persistence.quoteIssues ?? [];
+  const visibleHistoricalQuoteIssues = historicalQuoteIssues.slice(0, 10);
+  const overflowHistoricalQuoteIssues = historicalQuoteIssues.slice(10);
   const rollingResearch = useMemo(
     () => [20, 60].map((days) => ({
       days,
@@ -716,7 +719,7 @@ export default function Home() {
               <div className="strategy-persistence-grid">
                 <article className="strategy-detail-card">
                   <h3>今日未配對價量個股（逐檔診斷）</h3>
-                  <p className="muted">外資買賣超資料仍保留；未配對的股票不會被假設為零成交，也不會被估算資金金額。共 {currentQuoteIssues.length.toLocaleString("zh-TW")} 檔，首頁依淨買賣超股數絕對值由大至小顯示前 10 檔。</p>
+                  <p className="muted">本區只列市場行情日期已對齊後，仍有個股欄位缺漏或來源缺列的項目。整個市場日期不一致、行情來源不可用或資料列整體無效，會在上方市場摘要顯示，不逐檔重複列成個股故障。共 {currentQuoteIssues.length.toLocaleString("zh-TW")} 檔個股問題，首頁依淨買賣超股數絕對值顯示前 10 檔。</p>
                   {visibleCurrentQuoteIssues.map((issue) => (
                     <div className="persistence-row" key={issue.market + "-" + issue.code}>
                       <strong>{issue.market}｜{issue.code} {issue.name}</strong>
@@ -746,7 +749,7 @@ export default function Home() {
                 <article className="strategy-detail-card">
                   <h3>未配對歷史追蹤（近 20 個市場資料日）</h3>
                   <p className="muted">以市場、股票代號及官方資料日去重；只有後續快照明確列入成功配對代號，才標示恢復。</p>
-                  {(strategyBrief?.persistence.quoteIssues ?? []).map((issue) => (
+                  {visibleHistoricalQuoteIssues.map((issue) => (
                     <div className="persistence-row" key={issue.market + "-" + issue.code}>
                       <strong>{issue.market}｜{issue.code} {issue.name}</strong>
                       <span>{issue.resolutionStatus === "still-unmatched"
@@ -757,7 +760,28 @@ export default function Home() {
                       <small>首次 {issue.firstSeenDate}｜最近 {issue.lastSeenDate}｜{issue.reason}</small>
                     </div>
                   ))}
-                  {!(strategyBrief?.persistence.quoteIssues.length) ? <div className="muted">目前尚無歷史未配對紀錄。</div> : null}
+                  {overflowHistoricalQuoteIssues.length > 0 ? (
+                    <details className="issue-details">
+                      <summary>展開其餘 {overflowHistoricalQuoteIssues.length.toLocaleString("zh-TW")} 筆歷史個股追蹤</summary>
+                      <div className="issue-overflow-list">
+                        {overflowHistoricalQuoteIssues.map((issue) => (
+                          <div className="persistence-row" key={issue.market + "-" + issue.code}>
+                            <strong>{issue.market}｜{issue.code} {issue.name}</strong>
+                            <span>{issue.resolutionStatus === "still-unmatched"
+                              ? "目前仍未配對"
+                              : issue.resolutionStatus === "recovered"
+                                ? "已確認恢復配對"
+                                : "後續資料日未觀察到此股"}｜{issue.occurrenceDays}/{issue.observedDays} 日發生</span>
+                            <small>首次 {issue.firstSeenDate}｜最近 {issue.lastSeenDate}｜{issue.reason}</small>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  ) : null}
+                  {overflowHistoricalQuoteIssues.length > 0 ? (
+                    <p className="issue-print-note">另有 {overflowHistoricalQuoteIssues.length.toLocaleString("zh-TW")} 筆歷史個股追蹤未列入本次列印；完整紀錄請至網站展開查看。</p>
+                  ) : null}
+                  {!historicalQuoteIssues.length ? <div className="muted">目前尚無可歸因至個股的歷史未配對紀錄；整體市場行情日期問題請看上方市場摘要。</div> : null}
                 </article>
               </div>
               <div className="analytics-note">
