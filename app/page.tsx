@@ -395,9 +395,17 @@ export default function Home() {
     [data, history],
   );
   const currentQuoteIssues = useMemo(
-    () => (data?.foreignMarketFlows ?? []).flatMap((market) => market.unmatchedStocks ?? []),
+    () => (data?.foreignMarketFlows ?? [])
+      .flatMap((market) => market.unmatchedStocks ?? [])
+      .sort((a, b) =>
+        Math.abs(b.netShares) - Math.abs(a.netShares)
+        || a.market.localeCompare(b.market)
+        || a.code.localeCompare(b.code)
+      ),
     [data],
   );
+  const visibleCurrentQuoteIssues = currentQuoteIssues.slice(0, 10);
+  const overflowCurrentQuoteIssues = currentQuoteIssues.slice(10);
   const rollingResearch = useMemo(
     () => [20, 60].map((days) => ({
       days,
@@ -708,14 +716,31 @@ export default function Home() {
               <div className="strategy-persistence-grid">
                 <article className="strategy-detail-card">
                   <h3>今日未配對價量個股（逐檔診斷）</h3>
-                  <p className="muted">外資買賣超資料仍保留；未配對的股票不會被假設為零成交，也不會被估算資金金額。原因依官方行情來源實際回傳情況分類。</p>
-                  {currentQuoteIssues.map((issue) => (
+                  <p className="muted">外資買賣超資料仍保留；未配對的股票不會被假設為零成交，也不會被估算資金金額。共 {currentQuoteIssues.length.toLocaleString("zh-TW")} 檔，首頁依淨買賣超股數絕對值由大至小顯示前 10 檔。</p>
+                  {visibleCurrentQuoteIssues.map((issue) => (
                     <div className="persistence-row" key={issue.market + "-" + issue.code}>
                       <strong>{issue.market}｜{issue.code} {issue.name}</strong>
                       <span>{issue.netShares > 0 ? "淨買超 " : issue.netShares < 0 ? "淨賣超 " : "持平 "}{Math.abs(issue.netShares).toLocaleString("zh-TW")} 股</span>
                       <small>{issue.industry}｜{issue.reason}</small>
                     </div>
                   ))}
+                  {overflowCurrentQuoteIssues.length > 0 ? (
+                    <details className="issue-details">
+                      <summary>展開其餘 {overflowCurrentQuoteIssues.length.toLocaleString("zh-TW")} 檔完整診斷</summary>
+                      <div className="issue-overflow-list">
+                        {overflowCurrentQuoteIssues.map((issue) => (
+                          <div className="persistence-row" key={issue.market + "-" + issue.code}>
+                            <strong>{issue.market}｜{issue.code} {issue.name}</strong>
+                            <span>{issue.netShares > 0 ? "淨買超 " : issue.netShares < 0 ? "淨賣超 " : "持平 "}{Math.abs(issue.netShares).toLocaleString("zh-TW")} 股</span>
+                            <small>{issue.industry}｜{issue.reason}</small>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  ) : null}
+                  {overflowCurrentQuoteIssues.length > 0 ? (
+                    <p className="issue-print-note">另有 {overflowCurrentQuoteIssues.length.toLocaleString("zh-TW")} 檔未配對診斷未列入本次列印；完整清單請至網站展開查看。</p>
+                  ) : null}
                   {!currentQuoteIssues.length ? <div className="muted">本次最新資料日沒有未配對個股。</div> : null}
                 </article>
                 <article className="strategy-detail-card">

@@ -269,3 +269,76 @@ a{color:#9fc4ff;text-decoration:none}
 .persistence-row small{grid-column:1/-1;color:#91a5bd;font-size:9px;line-height:1.6}
 @media(max-width:850px){.strategy-persistence-grid{grid-template-columns:1fr}}
 @media(max-width:560px){.strategy-persistence-panel{padding:12px}.strategy-persistence-heading{display:block}.strategy-persistence-heading span{display:block;margin-top:4px}.persistence-row{grid-template-columns:1fr}.persistence-row span{text-align:left}}
+
+
+/* Keep unusually large quote-diagnostic result sets from overwhelming the dashboard. */
+.issue-details{margin-top:10px;border-top:1px solid #30445d;padding-top:10px}
+.issue-details summary{cursor:pointer;color:#a9cbf4;font-size:11px;font-weight:700;line-height:1.7;padding:5px 0;list-style-position:inside}
+.issue-details summary:hover{color:#e3f0ff}
+.issue-overflow-list{margin-top:6px}
+.issue-print-note{display:none;color:#4b5563;font-size:9pt;line-height:1.6}
+
+/* Browser Print / Save as PDF: high contrast, controlled page breaks, A4 margins. */
+@page{size:A4 portrait;margin:12mm 11mm 14mm}
+@media print{
+  :root{color-scheme:light;--bg:#fff;--panel:#fff;--panel2:#f6f8fb;--line:#cbd5e1;--muted:#4b5563;--text:#111827}
+  html,body{background:#fff!important;color:#111827!important;font-size:9pt;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body{margin:0!important}
+  .wrap{width:auto!important;max-width:none!important;margin:0!important;padding:0!important}
+  .top{margin-bottom:12px!important;gap:10px}
+  .brand{gap:9px}
+  .logo{background:#e8f0fa!important;color:#173456!important;border:1px solid #9fb4cc}
+  .eyebrow{color:#475569!important}
+  .title{color:#111827!important;font-size:23pt!important}
+  .sub,.updated,.muted,.disclaimer,.footer{color:#374151!important}
+  .updated{background:#fff!important;border-color:#cbd5e1!important}
+  .refresh,.trend-controls,.issue-details{display:none!important}
+  .issue-print-note{display:block!important}
+  .panel,.metric,.trend-stat,.correlation-card,.rolling-window-card,.rolling-metric,
+  .backtest-panel,.backtest-metrics>div,.strategy-card,.strategy-detail-card,
+  .strategy-persistence-panel,.alignment-box,.direction-item,.history-count{
+    background:#fff!important;color:#111827!important;border-color:#cbd5e1!important;
+    box-shadow:none!important;
+  }
+  .panel h2,.sectionTitle,.trend-title,.recent-heading h3,.strategy-card-title,
+  .strategy-card h3,.strategy-detail-card h3,.strategy-persistence-heading h3,
+  .momentum-title-row h3,.rolling-window-title strong,.correlation-card-title,
+  .backtest-heading h3,.history-table td,.metric .value,.metric .label,
+  .trend-stat strong,.momentum-card strong,.rolling-metric strong,.backtest-metrics strong,
+  .stock-name strong,.sector-row strong,.persistence-row strong,.score{
+    color:#111827!important;
+  }
+  .strategy-evidence,.strategy-muted,.strategy-watch,.stock-name small,.stock-flow small,
+  .sector-row small,.persistence-row small,.correlation-dates,.rolling-window-footnote,
+  .momentum-card p,.momentum-card small,.trend-stat span,.trend-stat small,.unit{
+    color:#374151!important;
+  }
+  .reason,.caution,.history-notice,.analytics-note,.relationship-method,
+  .relationship-warning,.strategy-disclaimer{
+    background:#fff!important;color:#374151!important;border-color:#94a3b8!important;
+  }
+  .history-table{min-width:0!important;font-size:8pt}
+  .history-table th{background:#eef2f7!important;color:#111827!important}
+  .history-table td{color:#1f2937!important}
+  .table-scroll{overflow:visible!important}
+  .chart-wrap{height:235px!important;break-inside:avoid;page-break-inside:avoid}
+  .recharts-text,.recharts-cartesian-axis-tick-value{fill:#374151!important}
+  .section{break-inside:auto;page-break-inside:auto}
+  .panel{break-inside:auto;page-break-inside:auto}
+  .metric,.strategy-card,.strategy-detail-card,.correlation-card,.rolling-window-card,
+  .backtest-panel,.alignment-box,.momentum-card,.trend-stat,.reason,.caution,
+  .persistence-row,.sector-row,.source,.footer{
+    break-inside:avoid;page-break-inside:avoid;
+  }
+  h1,h2,h3,h4,.sectionTitle,.trend-heading,.analytics-heading,.relationship-heading,
+  .strategy-header,.strategy-persistence-heading,.recent-heading{
+    break-after:avoid;page-break-after:avoid;
+  }
+  .metrics{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+  .strategy-card-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+  .strategy-detail-grid,.strategy-persistence-grid,.market-stock-columns,
+  .strategy-market-sector-grid,.rolling-window-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}
+  .correlation-grid{grid-template-columns:repeat(3,minmax(0,1fr))!important}
+  a{color:#1d4ed8!important;text-decoration:none!important}
+  .footer{border-top:1px solid #cbd5e1!important}
+}
