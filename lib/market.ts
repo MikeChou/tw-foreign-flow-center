@@ -710,7 +710,7 @@ function buildMarketFlowSnapshot(
   const hasMarketWideQuoteFailure =
     quoteStatus === "date-mismatch" ||
     quoteStatus === "unavailable" ||
-    quoteStatus === "no-valid-price-rows";
+    pricedCount === 0;
   const unmatchedStocks:UnmatchedQuoteStock[] = hasMarketWideQuoteFailure
     ? []
     : enriched
