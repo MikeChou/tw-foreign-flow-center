@@ -34,20 +34,21 @@ export async function GET() {
         const isFresh = Number.isFinite(savedAt) && ageMs >= 0 && ageMs < 36 * 60 * 60 * 1000;
         // A snapshot can be fresh by age but stale by schema after a deployment.
         // Require the current schema so old OTC quote/industry results cannot mask the new parser.
+        const listedMarket = Array.isArray(data?.payload?.foreignMarketFlows)
+          ? data.payload.foreignMarketFlows.find((market: any) => market.market === "上市")
+          : undefined;
         const hasStrategyData =
           hasCurrentSnapshotSchema(data.payload) &&
-          Boolean(data?.payload?.foreignFlowBreadth) &&
-          Array.isArray(data?.payload?.foreignFlowBreadth?.markets) &&
-          Boolean(data?.payload?.otcForeignCashNetShares) &&
-          Boolean(data?.payload?.combinedForeignCashNetShares) &&
+          Boolean(data.payload.tradeDate) &&
+          data.payload.foreignCashNetShares?.asOf === data.payload.tradeDate &&
+          data.payload.futuresNetOi?.asOf === data.payload.tradeDate &&
+          data.payload.foreignCashNetShares?.value !== null &&
+          data.payload.futuresNetOi?.value !== null &&
+          listedMarket?.flowStatus === "available" &&
+          listedMarket.asOf === data.payload.tradeDate &&
+          listedMarket.stockCount > 0 &&
           Array.isArray(data?.payload?.foreignMarketFlows) &&
           data.payload.foreignMarketFlows.length === 2 &&
-          data.payload.foreignMarketFlows.every((market: any) =>
-            market.flowStatus === "available" &&
-            Boolean(market.asOf) &&
-            market.stockCount > 0 &&
-            market.quoteStatus !== "unavailable"
-          ) &&
           Array.isArray(data?.payload?.topForeignBuys) &&
           Array.isArray(data?.payload?.topForeignSells) &&
           Array.isArray(data?.payload?.foreignSectorFlows);

@@ -182,6 +182,7 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
     buildSnapshot,
     hasCurrentSnapshotSchema,
     shouldPreserveExistingSnapshot,
+    shouldPreserveExistingMarketSnapshot,
     isSnapshotReadyForDailyArchive,
     SNAPSHOT_SCHEMA_VERSION,
   } = moduleBox.exports;
@@ -193,6 +194,7 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 4 }), false);
   assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 5 }), false);
   assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 6 }), false);
+  assert.equal(hasCurrentSnapshotSchema({ ...matching, snapshotSchemaVersion: 7 }), false);
   const legacySnapshot = { ...matching };
   delete legacySnapshot.snapshotSchemaVersion;
   assert.equal(hasCurrentSnapshotSchema(legacySnapshot), false);
@@ -221,13 +223,28 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
       ? { ...market, flowStatus: "unavailable", asOf: null, stockCount: 0 }
       : market),
   };
-  assert.equal(isSnapshotReadyForDailyArchive(incompleteOtcArchive), false);
+  assert.equal(isSnapshotReadyForDailyArchive(incompleteOtcArchive), true, "OTC outage must not block listed core archive");
 
   const mismatchedFuturesArchive = {
     ...matching,
     futuresNetOi: { ...matching.futuresNetOi, asOf: "2026-11-30" },
   };
   assert.equal(isSnapshotReadyForDailyArchive(mismatchedFuturesArchive), false);
+
+  const mismatchedOtcArchive = {
+    ...matching,
+    otcForeignCashNetShares: { ...matching.otcForeignCashNetShares, asOf: "2026-11-30" },
+    combinedForeignCashNetShares: { ...matching.combinedForeignCashNetShares, value: null, asOf: null },
+    foreignFlowBreadth: { ...matching.foreignFlowBreadth, asOf: null, stockCount: 0 },
+    foreignMarketFlows: matching.foreignMarketFlows.map((market) => market.market === "上櫃"
+      ? { ...market, asOf: "2026-11-30" }
+      : market),
+  };
+  assert.equal(isSnapshotReadyForDailyArchive(mismatchedOtcArchive), true, "OTC date mismatch must not block core archive");
+  const previousOtc = matching.foreignMarketFlows.find((market) => market.market === "上櫃");
+  const degradedOtc = { ...previousOtc, quoteStatus: "unavailable", pricedStockCount: 0 };
+  assert.equal(shouldPreserveExistingMarketSnapshot(previousOtc, degradedOtc), true);
+  assert.equal(shouldPreserveExistingMarketSnapshot(degradedOtc, previousOtc), false);
 
   // A same-day degraded retry must not overwrite an already complete saved snapshot.
   const degradedSameDaySnapshot = {

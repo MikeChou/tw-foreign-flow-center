@@ -1,7 +1,7 @@
 export type Signal = "bullish" | "neutral" | "bearish" | "unavailable";
 
 // Increment when a data-shape or interpretation change makes older stored snapshots unsafe to reuse.
-export const SNAPSHOT_SCHEMA_VERSION = 7 as const;
+export const SNAPSHOT_SCHEMA_VERSION = 8 as const;
 export type Metric = {
   value: number | null;
   unit: string;
@@ -142,7 +142,7 @@ export function shouldPreserveExistingSnapshot(existing: unknown, incoming: Snap
   const previousMarkets = Array.isArray(previous.foreignMarketFlows) ? previous.foreignMarketFlows : [];
   const incomingMarkets = Array.isArray(incoming.foreignMarketFlows) ? incoming.foreignMarketFlows : [];
 
-  for (const marketName of ["上市", "上櫃"] as const) {
+  for (const marketName of ["上市"] as const) {
     const before = previousMarkets.find((market) => market.market === marketName);
     const after = incomingMarkets.find((market) => market.market === marketName);
     if (!before) continue;
@@ -160,36 +160,44 @@ export function shouldPreserveExistingSnapshot(existing: unknown, incoming: Snap
     if (before.pricedStockCount > after.pricedStockCount) return true;
   }
 
-  if (previous.foreignFlowBreadth?.asOf && !incoming.foreignFlowBreadth?.asOf) return true;
-  if (previous.foreignFlowBreadth && incoming.foreignFlowBreadth
-    && previous.foreignFlowBreadth.stockCount > incoming.foreignFlowBreadth.stockCount
-    && incoming.foreignFlowBreadth.asOf === previous.foreignFlowBreadth.asOf) return true;
-
   return false;
 }
 
-/** Reject incomplete or date-misaligned snapshots before they enter strategy history. */
+/** Preserve a better snapshot for one market/date without coupling the other market. */
+export function shouldPreserveExistingMarketSnapshot(
+  existing: unknown,
+  incoming: ForeignMarketFlowSnapshot,
+): boolean {
+  if (!existing || typeof existing !== "object") return false;
+  const previous = existing as Partial<ForeignMarketFlowSnapshot>;
+  if (previous.market !== incoming.market || previous.asOf !== incoming.asOf) return false;
+  const previousStatus = previous.flowStatus
+    ?? (!previous.asOf && previous.stockCount === 0 ? "unavailable" : previous.stockCount === 0 ? "empty" : "available");
+  const incomingStatus = incoming.flowStatus
+    ?? (!incoming.asOf && incoming.stockCount === 0 ? "unavailable" : incoming.stockCount === 0 ? "empty" : "available");
+  if (previousStatus === "available" && incomingStatus !== "available") return true;
+  if ((previous.stockCount ?? 0) > incoming.stockCount && incomingStatus !== "empty") return true;
+  if (previous.quoteStatus === "matched" && incoming.quoteStatus !== "matched") return true;
+  if ((previous.pricedStockCount ?? 0) > incoming.pricedStockCount) return true;
+  return false;
+}
+
+/** The core daily record is based on listed T86 cash and matching TAIFEX data. */
 export function isSnapshotReadyForDailyArchive(snapshot: Snapshot): boolean {
   const date = snapshot.tradeDate;
-  if (!date || snapshot.overall === "unavailable") return false;
-  if (
-    snapshot.foreignCashNetShares.value === null ||
-    snapshot.foreignCashNetShares.asOf !== date ||
-    snapshot.otcForeignCashNetShares.value === null ||
-    snapshot.otcForeignCashNetShares.asOf !== date ||
-    snapshot.futuresNetOi.value === null ||
-    snapshot.futuresNetOi.asOf !== date ||
-    snapshot.combinedForeignCashNetShares.value === null ||
-    snapshot.combinedForeignCashNetShares.asOf !== date ||
-    snapshot.foreignFlowBreadth.asOf !== date ||
-    snapshot.foreignFlowBreadth.stockCount <= 0
-  ) return false;
-  const markets = snapshot.foreignMarketFlows;
-  if (!Array.isArray(markets) || markets.length !== 2) return false;
-  return (["上市", "上櫃"] as const).every((marketName) => {
-    const market = markets.find((item) => item.market === marketName);
-    return Boolean(market && market.flowStatus === "available" && market.asOf === date && market.stockCount > 0);
-  });
+  const listed = snapshot.foreignMarketFlows.find((market) => market.market === "上市");
+  return Boolean(
+    date &&
+    snapshot.overall !== "unavailable" &&
+    snapshot.foreignCashNetShares.value !== null &&
+    snapshot.foreignCashNetShares.asOf === date &&
+    snapshot.futuresNetOi.value !== null &&
+    snapshot.futuresNetOi.asOf === date &&
+    listed &&
+    listed.flowStatus === "available" &&
+    listed.asOf === date &&
+    listed.stockCount > 0
+  );
 }
 
 const TWSE_T86 = "https://www.twse.com.tw/rwd/zh/fund/T86";

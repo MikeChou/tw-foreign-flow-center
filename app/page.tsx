@@ -45,6 +45,7 @@ type HistoryMarketFlow = {
   asOf:string|null;
   topBuys:HistoryRankedStock[];
   topSells:HistoryRankedStock[];
+  sectors?:ForeignSectorFlow[];
   unmatchedStocks?:UnmatchedQuoteStock[];
   pricedStockCodes?:string[];
 };
@@ -410,6 +411,15 @@ export default function Home() {
   const historicalQuoteIssues = strategyBrief?.persistence.quoteIssues ?? [];
   const visibleHistoricalQuoteIssues = historicalQuoteIssues.slice(0, 10);
   const overflowHistoricalQuoteIssues = historicalQuoteIssues.slice(10);
+  const listedMarket = data?.foreignMarketFlows?.find((market) => market.market === "上市");
+  const otcMarket = data?.foreignMarketFlows?.find((market) => market.market === "上櫃");
+  const coreDatesAligned = Boolean(
+    data?.foreignCashNetShares.asOf && data?.futuresNetOi.asOf &&
+    data.foreignCashNetShares.asOf === data.futuresNetOi.asOf
+  );
+  const crossMarketDatesAligned = Boolean(
+    listedMarket?.asOf && otcMarket?.asOf && listedMarket.asOf === otcMarket.asOf
+  );
   const rollingResearch = useMemo(
     () => [20, 60].map((days) => ({
       days,
@@ -450,6 +460,48 @@ export default function Home() {
 
       {data ? (
         <>
+          <section className="daily-brief panel">
+            <div className="daily-brief-heading">
+              <div>
+                <div className="eyebrow">DAILY MARKET BRIEF</div>
+                <h2>今日市場快報</h2>
+                <p>核心觀察以上市現貨與台指期為準｜資料日：{data.tradeDate ?? data.foreignCashNetShares.asOf ?? "尚未確認"}</p>
+              </div>
+              <div className="daily-brief-score">
+                <span className={`status ${data.overall}`}>{LABELS[data.overall] ?? "資料不足"}</span>
+                <strong>{data.score === null ? "—" : data.score}<small>{data.score === null ? "" : " / 100"}</small></strong>
+              </div>
+            </div>
+            <div className="daily-brief-metrics">
+              <article><span>上市外資現貨</span><strong>{data.foreignCashNetShares.value === null ? "資料不足" : `${data.foreignCashNetShares.value > 0 ? "+" : ""}${(data.foreignCashNetShares.value / 100000000).toFixed(2)} 億股`}</strong><small>{data.foreignCashNetShares.asOf ?? "日期未取得"}</small></article>
+              <article><span>台指期外資淨未平倉</span><strong>{data.futuresNetOi.value === null ? "資料不足" : `${data.futuresNetOi.value > 0 ? "+" : ""}${data.futuresNetOi.value.toLocaleString("zh-TW")} 口`}</strong><small>{data.futuresNetOi.asOf ?? "日期未取得"}</small></article>
+              <article><span>上櫃外資現貨</span><strong>{data.otcForeignCashNetShares.value === null ? "資料暫缺" : `${data.otcForeignCashNetShares.value > 0 ? "+" : ""}${(data.otcForeignCashNetShares.value / 100000000).toFixed(2)} 億股`}</strong><small>{data.otcForeignCashNetShares.asOf ?? "獨立來源日期未取得"}</small></article>
+              <article><span>加權股價指數</span><strong>{data.marketIndex.value === null ? "資料不足" : data.marketIndex.value.toLocaleString("zh-TW", { maximumFractionDigits: 2 })}</strong><small>{data.marketIndex.asOf ?? "日期未取得"}</small></article>
+            </div>
+            <div className={`brief-alignment ${coreDatesAligned ? cashFuturesAlignment.tone : "unavailable"}`}>
+              <div><span>核心方向｜上市現貨 × 台指期</span><strong>{coreDatesAligned ? cashFuturesAlignment.title : "現貨與期貨日期未對齊，暫不判讀"}</strong><p>{coreDatesAligned ? cashFuturesAlignment.detail : `上市現貨：${data.foreignCashNetShares.asOf ?? "未取得"}；台指期：${data.futuresNetOi.asOf ?? "未取得"}。日期一致後再比較。`}</p></div>
+              <div className="brief-alignment-tag">{coreDatesAligned ? "核心日期一致" : "資料待對齊"}</div>
+            </div>
+            <div className="brief-market-grid">
+              <article className="brief-market-card">
+                <div className="brief-market-title"><h3>上市｜主要觀察市場</h3><span>{listedMarket?.asOf ?? "日期未取得"}</span></div>
+                <p>{listedMarket?.flowStatus === "available" ? `${listedMarket.stockCount.toLocaleString("zh-TW")} 檔｜淨買 ${listedMarket.netBuyStocks}／淨賣 ${listedMarket.netSellStocks}｜價量配對 ${listedMarket.pricedStockCount}/${listedMarket.stockCount}` : "上市個股資料暫不可用，請先確認官方來源。"}</p>
+                <div className="brief-focus"><span>外資買超焦點</span><strong>{listedMarket?.topBuys?.[0] ? `${listedMarket.topBuys[0].code} ${listedMarket.topBuys[0].name}` : "暫無可用排行"}</strong><small>{listedMarket?.topBuys?.[0] ? `淨買超 ${listedMarket.topBuys[0].netShares.toLocaleString("zh-TW")} 股` : ""}</small></div>
+                <div className="brief-sector-line"><span>較強產業</span><strong>{listedMarket?.sectors?.find((sector) => sector.netBuyCount > sector.netSellCount)?.industry ?? "尚無明確優勢產業"}</strong></div>
+              </article>
+              <article className="brief-market-card">
+                <div className="brief-market-title"><h3>上櫃｜獨立第二觀察層</h3><span>{otcMarket?.asOf ?? "日期未取得"}</span></div>
+                <p>{otcMarket?.flowStatus === "available" ? `${otcMarket.stockCount.toLocaleString("zh-TW")} 檔｜淨買 ${otcMarket.netBuyStocks}／淨賣 ${otcMarket.netSellStocks}｜價量配對 ${otcMarket.pricedStockCount}/${otcMarket.stockCount}` : otcMarket?.flowStatus === "empty" ? "官方來源有回應，但當日沒有有效普通股資料。" : "上櫃官方來源暫不可用；不影響上市核心方向與存檔。"}</p>
+                <div className="brief-focus"><span>外資買超焦點</span><strong>{otcMarket?.topBuys?.[0] ? `${otcMarket.topBuys[0].code} ${otcMarket.topBuys[0].name}` : "暫無可用排行"}</strong><small>{otcMarket?.topBuys?.[0] ? `淨買超 ${otcMarket.topBuys[0].netShares.toLocaleString("zh-TW")} 股` : ""}</small></div>
+                <div className="brief-sector-line"><span>較強產業</span><strong>{otcMarket?.sectors?.find((sector) => sector.netBuyCount > sector.netSellCount)?.industry ?? "尚無明確優勢產業"}</strong></div>
+              </article>
+            </div>
+            <div className="brief-bottom-line"><strong>跨市場整合</strong><span>{crossMarketDatesAligned ? `上市與上櫃資料均為 ${listedMarket?.asOf}，可進行合併分析。` : `上市／上櫃資料日期未對齊，分開觀察（上市：${listedMarket?.asOf ?? "未取得"}；上櫃：${otcMarket?.asOf ?? "未取得"}），不硬做合計。`}</span></div>
+            <div className="brief-bottom-line brief-risk-line"><strong>今日提醒</strong><span>{data.cautions[0] ?? "目前沒有額外資料警示；單日方向仍需累積多日確認。"}</span></div>
+          </section>
+          <details className="advanced-report">
+            <summary><span>完整研究資料與歷史分析</span><small>借券／融券、個股排行、歷史趨勢、20／60 日、相關性與回測</small></summary>
+            <div className="advanced-report-content">
           <section className="hero">
             <div className="panel">
               <h2>上市現貨 × 台指期基礎判讀</h2>
@@ -1214,6 +1266,8 @@ export default function Home() {
             ))}
             <div className="disclaimer">資料更新時間可能受交易所公告時程、休市日及資料傳輸影響。各項指標必須先確認資料日期一致，才可比較。借券賣出餘額與融券餘額皆不能直接視為外資空單。</div>
           </section>
+            </div>
+          </details>
         </>
       ) : null}
 
