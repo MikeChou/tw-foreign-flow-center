@@ -1,8 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { buildSnapshot } from "@/lib/market";
+import {
+  buildSnapshot,
+  isSnapshotReadyForDailyArchive,
+  shouldPreserveExistingMarketSnapshot,
+  shouldPreserveExistingSnapshot,
+} from "@/lib/market";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function GET(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
@@ -10,76 +16,104 @@ export async function GET(req: NextRequest) {
     console.warn("[cron] Authorization failed.");
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SECRET_KEY;
   if (!url || !key) {
     console.error("[cron] Supabase server configuration is missing.", {
-      hasUrl: Boolean(url),
-      hasSecretKey: Boolean(key),
+      hasUrl: Boolean(url), hasSecretKey: Boolean(key),
     });
     return NextResponse.json({ error: "Supabase 尚未設定；未寫入歷史資料。" }, { status: 503 });
   }
 
   try {
-    console.info("[cron] Building daily market snapshot.");
     const snap = await buildSnapshot();
-
-    if (!snap.tradeDate || snap.overall === "unavailable") {
-      console.warn("[cron] Snapshot not stored because required data is unavailable or dates do not match.", {
-        tradeDate: snap.tradeDate,
-        cashDate: snap.foreignCashNetShares.asOf,
-        futuresDate: snap.futuresNetOi.asOf,
-        overall: snap.overall,
-        reasons: snap.reasons,
-        cautions: snap.cautions,
-      });
-      return NextResponse.json(
-        { error: "關鍵資料不足或無法確認交易日，未寫入。", snapshot: snap },
-        { status: 502 }
-      );
-    }
-
     const supabase = createClient(url, key, { auth: { persistSession: false } });
-    const { error } = await supabase.from("daily_snapshots").upsert(
-      {
-        trade_date: snap.tradeDate,
-        payload: snap,
-        overall: snap.overall,
-        score: snap.score,
-        fetched_at: snap.fetchedAt,
-      },
-      { onConflict: "trade_date" }
-    );
+    const marketArchives: Array<Record<string, unknown>> = [];
+    const marketArchiveErrors: Array<Record<string, unknown>> = [];
 
-    if (error) {
-      console.error("[cron] Supabase upsert failed.", {
-        message: error.message,
-        code: error.code,
-        details: error.details,
-        hint: error.hint,
-        tradeDate: snap.tradeDate,
+    // Each market is saved by its own official source date. A missing OTC
+    // response never blocks the listed market's archive, and vice versa.
+    for (const market of snap.foreignMarketFlows ?? []) {
+      const flowStatus = market.flowStatus
+        ?? (!market.asOf && market.stockCount === 0 ? "unavailable" : market.stockCount === 0 ? "empty" : "available");
+      if (!market.asOf || flowStatus === "unavailable") {
+        marketArchives.push({ market: market.market, saved: false, reason: "沒有可辨識的官方資料日期，不建立空白紀錄。" });
+        continue;
+      }
+      const { data: oldRow, error: readError } = await supabase
+        .from("market_daily_snapshots").select("payload")
+        .eq("market", market.market).eq("trade_date", market.asOf).maybeSingle();
+      if (readError) {
+        marketArchiveErrors.push({ market: market.market, tradeDate: market.asOf, error: readError.message, code: readError.code });
+        continue;
+      }
+      if (oldRow?.payload && shouldPreserveExistingMarketSnapshot(oldRow.payload, market)) {
+        marketArchives.push({ market: market.market, tradeDate: market.asOf, saved: false, preserved: true });
+        continue;
+      }
+      const { error: writeError } = await supabase.from("market_daily_snapshots").upsert({
+        market: market.market, trade_date: market.asOf, payload: market,
+        flow_status: flowStatus, quote_status: market.quoteStatus ?? null, fetched_at: snap.fetchedAt,
+      }, { onConflict: "market,trade_date" });
+      if (writeError) {
+        marketArchiveErrors.push({ market: market.market, tradeDate: market.asOf, error: writeError.message, code: writeError.code });
+        continue;
+      }
+      marketArchives.push({
+        market: market.market, tradeDate: market.asOf, saved: true, flowStatus,
+        quoteStatus: market.quoteStatus ?? null, stockCount: market.stockCount, pricedStockCount: market.pricedStockCount,
       });
-      return NextResponse.json(
-        { error: error.message, code: error.code, details: error.details, hint: error.hint },
-        { status: 500 }
-      );
     }
 
-    console.info("[cron] Daily snapshot saved successfully.", { tradeDate: snap.tradeDate });
+    // The primary daily direction record depends on listed T86 + TAIFEX only.
+    if (!isSnapshotReadyForDailyArchive(snap)) {
+      return NextResponse.json({
+        ok: marketArchiveErrors.length === 0,
+        partial: marketArchiveErrors.length > 0,
+        coreSaved: false,
+        reason: "上市現貨與台指期尚未取得同一交易日；個別市場快照已分開處理。",
+        listedDate: snap.foreignCashNetShares.asOf,
+        futuresDate: snap.futuresNetOi.asOf,
+        marketArchives, marketArchiveErrors,
+      }, { status: marketArchiveErrors.length ? 207 : 200 });
+    }
+
+    const { data: existing, error: coreReadError } = await supabase
+      .from("daily_snapshots").select("payload")
+      .eq("trade_date", snap.tradeDate).maybeSingle();
+    if (coreReadError) {
+      return NextResponse.json({
+        ok: false, coreSaved: false,
+        error: "無法檢查同日核心快照，為避免覆蓋較完整資料，本次未寫入。",
+        marketArchives, marketArchiveErrors,
+      }, { status: 503 });
+    }
+    if (existing?.payload && shouldPreserveExistingSnapshot(existing.payload, snap)) {
+      return NextResponse.json({
+        ok: marketArchiveErrors.length === 0, partial: marketArchiveErrors.length > 0,
+        skipped: true, coreSaved: true, tradeDate: snap.tradeDate, marketArchives, marketArchiveErrors,
+      }, { status: marketArchiveErrors.length ? 207 : 200 });
+    }
+
+    const { error: coreWriteError } = await supabase.from("daily_snapshots").upsert({
+      trade_date: snap.tradeDate, payload: snap, overall: snap.overall,
+      score: snap.score, fetched_at: snap.fetchedAt,
+    }, { onConflict: "trade_date" });
+    if (coreWriteError) {
+      return NextResponse.json({
+        ok: false, coreSaved: false, error: coreWriteError.message, code: coreWriteError.code,
+        marketArchives, marketArchiveErrors,
+      }, { status: 500 });
+    }
     return NextResponse.json({
-      ok: true,
-      tradeDate: snap.tradeDate,
-      overall: snap.overall,
-      score: snap.score,
-      fetchedAt: snap.fetchedAt,
-    });
+      ok: marketArchiveErrors.length === 0,
+      partial: marketArchiveErrors.length > 0,
+      coreSaved: true, tradeDate: snap.tradeDate, overall: snap.overall, score: snap.score,
+      fetchedAt: snap.fetchedAt, marketArchives, marketArchiveErrors,
+    }, { status: marketArchiveErrors.length ? 207 : 200 });
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : "排程執行失敗";
-    console.error("[cron] Unexpected error while saving daily snapshot.", {
-      message,
-      stack: e instanceof Error ? e.stack : undefined,
-    });
+    console.error("[cron] Unexpected error.", { message, stack: e instanceof Error ? e.stack : undefined });
     return NextResponse.json({ error: message }, { status: 502 });
   }
 }

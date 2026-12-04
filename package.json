@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/smoke-test.cjs && node scripts/analytics-test.cjs"
+    "test": "node scripts/smoke-test.cjs && node scripts/analytics-test.cjs && node scripts/strategy-test.cjs && node scripts/layout-test.cjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",

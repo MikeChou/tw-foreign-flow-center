@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Activity, ExternalLink, RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
+import type { ForeignFlowBreadth, ForeignMarketFlowSnapshot, ForeignSectorFlow, ForeignStockFlow, UnmatchedQuoteStock } from "@/lib/market";
+import { buildStrategyBrief } from "@/lib/strategy";
 import {
   analyzeCashFuturesAlignment,
   analyzeHistoricalRelationships,
@@ -37,14 +39,30 @@ type HistoryMetric = {
   note?: string;
 };
 
+type HistoryRankedStock = Pick<ForeignStockFlow,"market"|"code"|"name"|"industry"|"netShares">;
+type HistoryMarketFlow = {
+  market:"上市"|"上櫃";
+  asOf:string|null;
+  topBuys:HistoryRankedStock[];
+  topSells:HistoryRankedStock[];
+  sectors?:ForeignSectorFlow[];
+  unmatchedStocks?:UnmatchedQuoteStock[];
+  pricedStockCodes?:string[];
+};
+
 type HistoryPayload = {
   score?: number | null;
   overall?: string;
   foreignCashNetShares?: HistoryMetric;
+  otcForeignCashNetShares?: HistoryMetric;
+  combinedForeignCashNetShares?: HistoryMetric;
   futuresNetOi?: HistoryMetric;
   securitiesLendingSellBalance?: HistoryMetric;
   marginShortBalance?: HistoryMetric;
   marketIndex?: HistoryMetric;
+  foreignFlowBreadth?: { asOf?: string | null };
+  foreignMarketFlows?: HistoryMarketFlow[];
+  foreignSectorFlows?: ForeignSectorFlow[];
 };
 
 type HistoryRow = {
@@ -59,10 +77,17 @@ type DashboardData = {
   tradeDate: string | null;
   fetchedAt: string;
   foreignCashNetShares: Metric;
+  otcForeignCashNetShares: Metric;
+  combinedForeignCashNetShares: Metric;
   futuresNetOi: Metric;
   securitiesLendingSellBalance: Metric;
   marginShortBalance: Metric;
   marketIndex: Metric;
+  foreignFlowBreadth?: ForeignFlowBreadth;
+  foreignMarketFlows?: ForeignMarketFlowSnapshot[];
+  topForeignBuys?: ForeignStockFlow[];
+  topForeignSells?: ForeignStockFlow[];
+  foreignSectorFlows?: ForeignSectorFlow[];
   overall: string;
   score: number | null;
   reasons: string[];
@@ -73,6 +98,8 @@ type DashboardData = {
 type TrendKey =
   | "score"
   | "foreignCashNetShares"
+  | "otcForeignCashNetShares"
+  | "combinedForeignCashNetShares"
   | "futuresNetOi"
   | "securitiesLendingSellBalance"
   | "marginShortBalance"
@@ -106,6 +133,24 @@ const TREND_OPTIONS: TrendOption[] = [
     digits: 2,
     description: "上市外陸資買賣超股數；正值為淨買超，負值為淨賣超。",
     color: "#35c98b",
+  },
+  {
+    key: "otcForeignCashNetShares",
+    label: "上櫃外資現貨",
+    unit: "億股",
+    divisor: 100000000,
+    digits: 2,
+    description: "上櫃外陸資買賣超股數；正值為淨買超，負值為淨賣超。",
+    color: "#9edb75",
+  },
+  {
+    key: "combinedForeignCashNetShares",
+    label: "上市＋上櫃外資現貨",
+    unit: "億股",
+    divisor: 100000000,
+    digits: 2,
+    description: "僅在上市與上櫃資料日期一致時合併；日期不同則不產生合計值。",
+    color: "#40c5b8",
   },
   {
     key: "futuresNetOi",
@@ -202,6 +247,27 @@ function sampleRangeText(summary: { count: number; required: number; fromDate: s
     ? summary.toDate
     : `${summary.fromDate} 至 ${summary.toDate}`;
   return `${summary.count}/${summary.required} 筆有效資料｜${dates}`;
+}
+
+function formatEstimatedFlow(value: number | null) {
+  if (value === null) return "未估算";
+  const abs = Math.abs(value);
+  const scaled = abs >= 100000000 ? `${(abs / 100000000).toFixed(2)} 億元`
+    : abs >= 10000 ? `${(abs / 10000).toFixed(0)} 萬元`
+    : `${Math.round(abs).toLocaleString("zh-TW")} 元`;
+  return `${value > 0 ? "+" : value < 0 ? "−" : ""}${scaled}`;
+}
+
+function formatDailyChange(value: number | null) {
+  if (value === null) return "股價日變動未配對";
+  return `股價 ${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+}
+
+function confidenceLabel(value: string) {
+  if (value === "high") return "較高";
+  if (value === "medium") return "中等";
+  if (value === "low") return "低／待累積";
+  return "資料不足";
 }
 
 function correlationText(summary: { count: number; minimumSamples: number; coefficient: number | null }) {
@@ -316,6 +382,44 @@ export default function Home() {
     () => analyzeHistoricalRelationships(history, 20),
     [history],
   );
+  const strategyBrief = useMemo(
+    () => data ? buildStrategyBrief({
+      cash: data.combinedForeignCashNetShares,
+      futures: data.futuresNetOi,
+      breadth: data.foreignFlowBreadth,
+      sectors: data.foreignSectorFlows,
+      marketFlows: data.foreignMarketFlows,
+      topBuys: data.topForeignBuys,
+      topSells: data.topForeignSells,
+      history,
+    }) : null,
+    [data, history],
+  );
+  const currentQuoteIssues = useMemo(
+    () => (data?.foreignMarketFlows ?? [])
+      .flatMap((market) => market.unmatchedStocks ?? [])
+      .filter((issue) => issue.reasonCode !== "date-mismatch" && issue.reasonCode !== "source-unavailable")
+      .sort((a, b) =>
+        Math.abs(b.netShares) - Math.abs(a.netShares)
+        || a.market.localeCompare(b.market)
+        || a.code.localeCompare(b.code)
+      ),
+    [data],
+  );
+  const visibleCurrentQuoteIssues = currentQuoteIssues.slice(0, 10);
+  const overflowCurrentQuoteIssues = currentQuoteIssues.slice(10);
+  const historicalQuoteIssues = strategyBrief?.persistence.quoteIssues ?? [];
+  const visibleHistoricalQuoteIssues = historicalQuoteIssues.slice(0, 10);
+  const overflowHistoricalQuoteIssues = historicalQuoteIssues.slice(10);
+  const listedMarket = data?.foreignMarketFlows?.find((market) => market.market === "上市");
+  const otcMarket = data?.foreignMarketFlows?.find((market) => market.market === "上櫃");
+  const coreDatesAligned = Boolean(
+    data?.foreignCashNetShares.asOf && data?.futuresNetOi.asOf &&
+    data.foreignCashNetShares.asOf === data.futuresNetOi.asOf
+  );
+  const crossMarketDatesAligned = Boolean(
+    listedMarket?.asOf && otcMarket?.asOf && listedMarket.asOf === otcMarket.asOf
+  );
   const rollingResearch = useMemo(
     () => [20, 60].map((days) => ({
       days,
@@ -356,12 +460,54 @@ export default function Home() {
 
       {data ? (
         <>
+          <section className="daily-brief panel">
+            <div className="daily-brief-heading">
+              <div>
+                <div className="eyebrow">DAILY MARKET BRIEF</div>
+                <h2>今日市場快報</h2>
+                <p>核心觀察以上市現貨與台指期為準｜資料日：{data.tradeDate ?? data.foreignCashNetShares.asOf ?? "尚未確認"}</p>
+              </div>
+              <div className="daily-brief-score">
+                <span className={`status ${data.overall}`}>{LABELS[data.overall] ?? "資料不足"}</span>
+                <strong>{data.score === null ? "—" : data.score}<small>{data.score === null ? "" : " / 100"}</small></strong>
+              </div>
+            </div>
+            <div className="daily-brief-metrics">
+              <article><span>上市外資現貨</span><strong>{data.foreignCashNetShares.value === null ? "資料不足" : `${data.foreignCashNetShares.value > 0 ? "+" : ""}${(data.foreignCashNetShares.value / 100000000).toFixed(2)} 億股`}</strong><small>{data.foreignCashNetShares.asOf ?? "日期未取得"}</small></article>
+              <article><span>台指期外資淨未平倉</span><strong>{data.futuresNetOi.value === null ? "資料不足" : `${data.futuresNetOi.value > 0 ? "+" : ""}${data.futuresNetOi.value.toLocaleString("zh-TW")} 口`}</strong><small>{data.futuresNetOi.asOf ?? "日期未取得"}</small></article>
+              <article><span>上櫃外資現貨</span><strong>{data.otcForeignCashNetShares.value === null ? "資料暫缺" : `${data.otcForeignCashNetShares.value > 0 ? "+" : ""}${(data.otcForeignCashNetShares.value / 100000000).toFixed(2)} 億股`}</strong><small>{data.otcForeignCashNetShares.asOf ?? "獨立來源日期未取得"}</small></article>
+              <article><span>加權股價指數</span><strong>{data.marketIndex.value === null ? "資料不足" : data.marketIndex.value.toLocaleString("zh-TW", { maximumFractionDigits: 2 })}</strong><small>{data.marketIndex.asOf ?? "日期未取得"}</small></article>
+            </div>
+            <div className={`brief-alignment ${coreDatesAligned ? cashFuturesAlignment.tone : "unavailable"}`}>
+              <div><span>核心方向｜上市現貨 × 台指期</span><strong>{coreDatesAligned ? cashFuturesAlignment.title : "現貨與期貨日期未對齊，暫不判讀"}</strong><p>{coreDatesAligned ? cashFuturesAlignment.detail : `上市現貨：${data.foreignCashNetShares.asOf ?? "未取得"}；台指期：${data.futuresNetOi.asOf ?? "未取得"}。日期一致後再比較。`}</p></div>
+              <div className="brief-alignment-tag">{coreDatesAligned ? "核心日期一致" : "資料待對齊"}</div>
+            </div>
+            <div className="brief-market-grid">
+              <article className="brief-market-card">
+                <div className="brief-market-title"><h3>上市｜主要觀察市場</h3><span>{listedMarket?.asOf ?? "日期未取得"}</span></div>
+                <p>{listedMarket?.flowStatus === "available" ? `${listedMarket.stockCount.toLocaleString("zh-TW")} 檔｜淨買 ${listedMarket.netBuyStocks}／淨賣 ${listedMarket.netSellStocks}｜價量配對 ${listedMarket.pricedStockCount}/${listedMarket.stockCount}` : "上市個股資料暫不可用，請先確認官方來源。"}</p>
+                <div className="brief-focus"><span>外資買超焦點</span><strong>{listedMarket?.topBuys?.[0] ? `${listedMarket.topBuys[0].code} ${listedMarket.topBuys[0].name}` : "暫無可用排行"}</strong><small>{listedMarket?.topBuys?.[0] ? `淨買超 ${listedMarket.topBuys[0].netShares.toLocaleString("zh-TW")} 股` : ""}</small></div>
+                <div className="brief-sector-line"><span>較強產業</span><strong>{listedMarket?.sectors?.find((sector) => sector.netBuyCount > sector.netSellCount)?.industry ?? "尚無明確優勢產業"}</strong></div>
+              </article>
+              <article className="brief-market-card">
+                <div className="brief-market-title"><h3>上櫃｜獨立第二觀察層</h3><span>{otcMarket?.asOf ?? "日期未取得"}</span></div>
+                <p>{otcMarket?.flowStatus === "available" ? `${otcMarket.stockCount.toLocaleString("zh-TW")} 檔｜淨買 ${otcMarket.netBuyStocks}／淨賣 ${otcMarket.netSellStocks}｜價量配對 ${otcMarket.pricedStockCount}/${otcMarket.stockCount}` : otcMarket?.flowStatus === "empty" ? "官方來源有回應，但當日沒有有效普通股資料。" : "上櫃官方來源暫不可用；不影響上市核心方向與存檔。"}</p>
+                <div className="brief-focus"><span>外資買超焦點</span><strong>{otcMarket?.topBuys?.[0] ? `${otcMarket.topBuys[0].code} ${otcMarket.topBuys[0].name}` : "暫無可用排行"}</strong><small>{otcMarket?.topBuys?.[0] ? `淨買超 ${otcMarket.topBuys[0].netShares.toLocaleString("zh-TW")} 股` : ""}</small></div>
+                <div className="brief-sector-line"><span>較強產業</span><strong>{otcMarket?.sectors?.find((sector) => sector.netBuyCount > sector.netSellCount)?.industry ?? "尚無明確優勢產業"}</strong></div>
+              </article>
+            </div>
+            <div className="brief-bottom-line"><strong>跨市場整合</strong><span>{crossMarketDatesAligned ? `上市與上櫃資料均為 ${listedMarket?.asOf}，可進行合併分析。` : `上市／上櫃資料日期未對齊，分開觀察（上市：${listedMarket?.asOf ?? "未取得"}；上櫃：${otcMarket?.asOf ?? "未取得"}），不硬做合計。`}</span></div>
+            <div className="brief-bottom-line brief-risk-line"><strong>今日提醒</strong><span>{data.cautions[0] ?? "目前沒有額外資料警示；單日方向仍需累積多日確認。"}</span></div>
+          </section>
+          <details className="advanced-report">
+            <summary><span>完整研究資料與歷史分析</span><small>借券／融券、個股排行、歷史趨勢、20／60 日、相關性與回測</small></summary>
+            <div className="advanced-report-content">
           <section className="hero">
             <div className="panel">
-              <h2>每日市場總判讀</h2>
+              <h2>上市現貨 × 台指期基礎判讀</h2>
               <span className={`status ${data.overall}`}><i className="dot" />{LABELS[data.overall] ?? "資料不足"}</span>
               <div className="score">{data.score === null ? "—" : data.score}<small>{data.score === null ? " 尚未評分" : " / 100"}</small></div>
-              <div className="muted">初版籌碼方向分數。只依目前可取得的現貨與期貨訊號計算，並非漲跌機率。</div>
+              <div className="muted">此分數只使用上市 T86 現貨與臺股期貨淨未平倉方向，不代表已涵蓋上市＋上櫃全市場，也不是漲跌機率。</div>
             </div>
             <div className="panel">
               <h2>資料狀態</h2>
@@ -372,11 +518,334 @@ export default function Home() {
           </section>
 
           <section className="metrics">
-            <MetricCard title="外資現貨買賣超（上市）" m={data.foreignCashNetShares} desc="T86 外陸資買賣超股數加總，不含外資自營商。" />
+            <MetricCard title="外資現貨買賣超（上市）" m={data.foreignCashNetShares} desc="T86 上市普通股外陸資買賣超股數加總；不含外資自營商與 ETF／權證。" />
+            <MetricCard title="外資現貨買賣超（上櫃）" m={data.otcForeignCashNetShares} desc="TPEx 上櫃普通股外陸資買賣超股數加總；依官方來源資料日期呈現。" />
+            <MetricCard title="外資現貨買賣超（上市＋上櫃）" m={data.combinedForeignCashNetShares} desc="只有兩市場來源資料日期一致才合併；日期未對齊時不顯示合計。" />
             <MetricCard title="外資臺股期貨淨未平倉" m={data.futuresNetOi} desc="大台臺股期貨淨口數；負數代表淨空單。" />
             <MetricCard title="全市場借券賣出餘額" m={data.securitiesLendingSellBalance} desc="借券後實際賣出、尚未回補的市場餘額；不是外資專屬。" />
             <MetricCard title="上市市場融券餘額" m={data.marginShortBalance} desc="一般融券餘額總量；不代表外資融券部位。" />
             <MetricCard title="加權股價指數" m={data.marketIndex} desc="證交所集中市場加權指數收盤值。" />
+          </section>
+
+          <section className="section panel strategy-intelligence-panel">
+            <div className="strategy-header">
+              <div>
+                <div className="eyebrow">FOREIGN STRATEGY INTELLIGENCE</div>
+                <h2 className="trend-title">外資核心策略研判</h2>
+                <div className="muted">不是只看買超或賣超，而是檢查方向性布局、避險對沖與產業／個股選擇的證據。</div>
+              </div>
+              <div className="history-count">
+                <strong>{data.foreignFlowBreadth?.asOf
+                  ? data.foreignFlowBreadth.stockCount.toLocaleString("zh-TW")
+                  : "—"}</strong>
+                <span>{data.foreignFlowBreadth?.asOf ? "檔跨市場合併樣本" : "跨市場合併未成立"}</span>
+              </div>
+            </div>
+
+            <div className="strategy-coverage">
+              {(data.foreignMarketFlows ?? []).map((market) => {
+                const flowStatus = market.flowStatus
+                  ?? (!market.asOf && market.stockCount === 0 ? "unavailable" : market.stockCount === 0 ? "empty" : "available");
+                const flowSummary = flowStatus === "unavailable"
+                  ? "官方外資資料來源不可用（不是 0 檔）"
+                  : flowStatus === "empty"
+                    ? "來源已回應，但沒有有效普通股資料"
+                    : `${market.stockCount} 檔個股｜淨買 ${market.netBuyStocks}／淨賣 ${market.netSellStocks}`;
+                const quoteSummary = flowStatus !== "available"
+                  ? "尚無可供配對的個股資料"
+                  : market.quoteStatus === "matched" ? `價量配對 ${market.pricedStockCount} 檔｜行情配對成功`
+                    : market.quoteStatus === "date-mismatch" ? `價量配對 ${market.pricedStockCount} 檔｜行情日期不同，暫不配對`
+                    : market.quoteStatus === "no-valid-price-rows" ? "日期相同但未解析到行情列"
+                    : market.quoteStatus === "partial-coverage" ? `價量配對 ${market.pricedStockCount} 檔｜行情配對未達八成`
+                    : "行情來源暫不可用";
+                return (
+                  <span key={market.market}>
+                    {market.market}｜外資資料日 {market.asOf ?? "未取得"}｜行情來源日 {market.quoteSourceAsOf ?? "未取得"}｜{flowSummary}｜{quoteSummary}
+                    {market.quoteDiagnostic ? `｜${market.quoteDiagnostic}` : ""}
+                  </span>
+                );
+              })}
+              <span>
+                跨市場合併：{data.foreignFlowBreadth?.asOf ? data.foreignFlowBreadth.asOf : "兩市場日期尚未對齊，分開分析"}
+              </span>
+              <span>合併產業分組：{data.foreignSectorFlows?.length ?? 0} 組</span>
+            </div>
+
+            <div className="strategy-card-grid">
+              {strategyBrief?.cards.map((card) => (
+                <article className={`strategy-card tone-${card.tone}`} key={card.id}>
+                  <div className="strategy-card-top">
+                    <span className="strategy-card-title">{card.title}</span>
+                    <span className={`confidence confidence-${card.confidence}`}>可信程度：{confidenceLabel(card.confidence)}</span>
+                  </div>
+                  <h3>{card.headline}</h3>
+                  <div className="strategy-subtitle">支持證據</div>
+                  {card.evidence.map((item, index) => <p className="strategy-evidence" key={index}>{item}</p>)}
+                  <div className="strategy-subtitle">其他可能解釋</div>
+                  {card.alternativeExplanations.map((item, index) => <p className="strategy-muted" key={index}>{item}</p>)}
+                  <div className="strategy-subtitle">後續觀察</div>
+                  {card.watchNext.map((item, index) => <p className="strategy-watch" key={index}>{item}</p>)}
+                </article>
+              ))}
+            </div>
+
+            <div className="strategy-market-grid">
+              {(data.foreignMarketFlows ?? []).map((market) => (
+                <article className="strategy-detail-card" key={market.market}>
+                  <h3>{market.market}｜{market.asOf ?? "資料日期未取得"} 個股選擇</h3>
+                  {market.flowStatus === "unavailable" || (!market.asOf && market.stockCount === 0) ? (
+                    <p className="muted">官方外資資料來源未取得；本市場暫不建立個股排名。這不代表 0 檔，也不代表沒有交易。</p>
+                  ) : market.flowStatus === "empty" || market.stockCount === 0 ? (
+                    <p className="muted">官方來源已有回應，但目前沒有有效普通股資料，因此不建立買賣排行。</p>
+                  ) : (
+                  <>
+                  <p className="muted">依各市場當日外資淨買賣超排序。估算金額只有在成交行情與法人資料同日且覆蓋率足夠時才提供。</p>
+                  <div className="market-stock-columns">
+                    <div>
+                      <div className="strategy-subtitle">淨買超前 10 名</div>
+                      <div className="strategy-stock-list">
+                        {market.topBuys.slice(0,10).map(stock=>(
+                          <div className="strategy-stock-row" key={stock.code}>
+                            <div className="stock-name">
+                              <strong>{stock.code} {stock.name}</strong>
+                              <small>{stock.industry}</small>
+                            </div>
+                            <div className="stock-flow">
+                              <strong className="flow-positive">+{stock.netShares.toLocaleString("zh-TW")} 股</strong>
+                              <small>{formatEstimatedFlow(stock.estimatedNetAmount)}｜量比 {stock.netToVolumePct===null?"未配對":`${stock.netToVolumePct.toFixed(1)}%`}｜{formatDailyChange(stock.dailyChangePct)}</small>
+                            </div>
+                          </div>
+                        ))}
+                        {!market.topBuys.length ? <div className="muted">沒有可用淨買超排行。</div> : null}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="strategy-subtitle">淨賣超前 10 名</div>
+                      <div className="strategy-stock-list">
+                        {market.topSells.slice(0,10).map(stock=>(
+                          <div className="strategy-stock-row" key={stock.code}>
+                            <div className="stock-name">
+                              <strong>{stock.code} {stock.name}</strong>
+                              <small>{stock.industry}</small>
+                            </div>
+                            <div className="stock-flow">
+                              <strong className="flow-negative">{stock.netShares.toLocaleString("zh-TW")} 股</strong>
+                              <small>{formatEstimatedFlow(stock.estimatedNetAmount)}｜量比 {stock.netToVolumePct===null?"未配對":`${stock.netToVolumePct.toFixed(1)}%`}｜{formatDailyChange(stock.dailyChangePct)}</small>
+                            </div>
+                          </div>
+                        ))}
+                        {!market.topSells.length ? <div className="muted">沒有可用淨賣超排行。</div> : null}
+                      </div>
+                    </div>
+                  </div>
+                  </>
+                  )}
+                </article>
+              ))}
+              {!(data.foreignMarketFlows?.length) ? <div className="muted">上市或上櫃個股資料尚未取得。</div> : null}
+            </div>
+
+            {data.foreignFlowBreadth?.asOf && (strategyBrief?.topSectors.length || strategyBrief?.weakSectors.length) ? (
+              <div className="strategy-detail-grid">
+                <article className="strategy-detail-card">
+                  <h3>{strategyBrief?.sectorRankingBasis === "estimated-net-flow" ? "上市＋上櫃估算淨流入產業" : "上市＋上櫃淨買超家數較多產業"}</h3>
+                  <p className="muted">{strategyBrief?.sectorRankingBasis === "estimated-net-flow" ? "以同日收盤價乘外資淨買賣股數估算；不是外資實際成交金額。" : "目前沒有足夠的同日價格覆蓋，改用淨買超家數廣度排序，不解讀為資金金額。"}</p>
+                  {(strategyBrief?.topSectors ?? []).slice(0,5).map(sector=>(
+                    <div className="sector-row" key={sector.industry}>
+                      <strong>{sector.industry}</strong>
+                      <span>{formatEstimatedFlow(sector.estimatedNetAmount)}</span>
+                      <small>{sector.netBuyCount}/{sector.stockCount} 檔淨買超｜價量配對 {sector.pricedStockCount}/{sector.stockCount}</small>
+                    </div>
+                  ))}
+                  {!(strategyBrief?.topSectors.length) ? <div className="muted">目前沒有可排序的淨流入產業。</div> : null}
+                </article>
+                <article className="strategy-detail-card">
+                  <h3>{strategyBrief?.sectorRankingBasis === "estimated-net-flow" ? "上市＋上櫃估算淨流出產業" : "上市＋上櫃淨賣超家數較多產業"}</h3>
+                  <p className="muted">單日產業分布是觀察起點，須累積多日才可辨識輪動；估算金額不等於實際成交金額。</p>
+                  {(strategyBrief?.weakSectors ?? []).slice(0,5).map(sector=>(
+                    <div className="sector-row" key={sector.industry}>
+                      <strong>{sector.industry}</strong>
+                      <span>{formatEstimatedFlow(sector.estimatedNetAmount)}</span>
+                      <small>{sector.netSellCount}/{sector.stockCount} 檔淨賣超｜價量配對 {sector.pricedStockCount}/{sector.stockCount}</small>
+                    </div>
+                  ))}
+                  {!(strategyBrief?.weakSectors.length) ? <div className="muted">目前沒有可排序的淨流出產業。</div> : null}
+                </article>
+              </div>
+            ) : (
+              <div className="strategy-market-sector-grid">
+                {(data.foreignMarketFlows ?? []).map((market) => (
+                  <article className="strategy-detail-card" key={market.market}>
+                    <h3>{market.market}｜產業分布（{market.asOf ?? "資料日期未取得"}）</h3>
+                    <p className="muted">{market.flowStatus === "unavailable"
+                      ? "官方外資資料來源未取得，暫不計算此市場產業分布。"
+                      : market.flowStatus === "empty"
+                        ? "來源已有回應，但沒有有效普通股資料。"
+                        : "兩市場日期未對齊時，先分開呈現，不做跨市場加總。"}</p>
+                    {(market.sectors ?? []).slice(0,8).map(sector=>(
+                      <div className="sector-row" key={sector.industry}>
+                        <strong>{sector.industry}</strong>
+                        <span>{formatEstimatedFlow(sector.estimatedNetAmount)}</span>
+                        <small>{sector.netBuyCount} 檔淨買超／{sector.netSellCount} 檔淨賣超｜價量配對 {sector.pricedStockCount}/{sector.stockCount}</small>
+                      </div>
+                    ))}
+                    {!market.sectors.length && market.flowStatus === "available" ? <div className="muted">尚無有效產業分類資料。</div> : null}
+                  </article>
+                ))}
+              </div>
+            )}
+
+            <div className="strategy-persistence-panel">
+              <div className="strategy-persistence-heading">
+                <h3>多日持續布局觀察</h3>
+                <span>近 20 筆已存檔快照｜按上市與上櫃分開追蹤個股</span>
+              </div>
+              <div className="strategy-coverage">
+                <span>過去已存檔產業日（不含本日）：{strategyBrief?.persistence.storedSectorDays ?? 0} 日</span>
+                <span>產業觀察日（含本次即時資料）：{strategyBrief?.persistence.sectorObservedDays ?? 0} 日</span>
+                {(strategyBrief?.persistence.marketObservedDays ?? []).map((item)=>(
+                  <span key={item.market}>{item.market}個股資料日（含本日）：{item.observedDays} 日</span>
+                ))}
+              </div>
+              <div className="strategy-persistence-grid">
+                <article className="strategy-detail-card">
+                  <h3>連續獲得外資淨買超的產業</h3>
+                  <p className="muted">至少 3 個不同交易日，且 60% 以上觀察日方向為正，才列為持續流入候選。</p>
+                  {(strategyBrief?.persistence.inflowSectors ?? []).map((sector)=>(
+                    <div className="persistence-row" key={sector.industry}>
+                      <strong>{sector.industry}</strong>
+                      <span>{sector.positiveDays}/{sector.observedDays} 日偏多</span>
+                      <small>{sector.rankingBasis === "estimated-net-flow"
+                        ? `觀察區間估算淨額 ${formatEstimatedFlow(sector.cumulativeEstimatedNetAmount)}`
+                        : `淨買超家數較多日占 ${(sector.positiveRatio*100).toFixed(0)}%；未以家數推算金額`}</small>
+                    </div>
+                  ))}
+                  {!(strategyBrief?.persistence.inflowSectors.length) ? (
+                    <div className="muted">
+                      {((strategyBrief?.persistence.sectorObservedDays ?? 0) < 3)
+                        ? "至少累積 3 個不同交易日的上市＋上櫃同日資料後，才開始判斷產業持續性。"
+                        : "目前沒有產業達到持續淨流入門檻。"}
+                    </div>
+                  ) : null}
+                </article>
+                <article className="strategy-detail-card">
+                  <h3>連續出現淨賣超的產業</h3>
+                  <p className="muted">同樣要求至少 3 個不同交易日，且 60% 以上觀察日方向為負。</p>
+                  {(strategyBrief?.persistence.outflowSectors ?? []).map((sector)=>(
+                    <div className="persistence-row" key={sector.industry}>
+                      <strong>{sector.industry}</strong>
+                      <span>{sector.negativeDays}/{sector.observedDays} 日偏空</span>
+                      <small>{sector.rankingBasis === "estimated-net-flow"
+                        ? `觀察區間估算淨額 ${formatEstimatedFlow(sector.cumulativeEstimatedNetAmount)}`
+                        : `淨賣超家數較多日占 ${((sector.negativeDays/sector.observedDays)*100).toFixed(0)}%；未以家數推算金額`}</small>
+                    </div>
+                  ))}
+                  {!(strategyBrief?.persistence.outflowSectors.length) ? <div className="muted">目前沒有產業達到持續淨流出門檻。</div> : null}
+                </article>
+              </div>
+              <div className="strategy-persistence-grid">
+                <article className="strategy-detail-card">
+                  <h3>外資反覆列入淨買超前 100 名的個股</h3>
+                  <p className="muted">個股須至少 3 個市場觀察日，且至少兩次出現在該市場淨買超前 100 名；未進榜不代表沒有買超。</p>
+                  {(strategyBrief?.persistence.recurringBuys ?? []).map((stock)=>(
+                    <div className="persistence-row" key={`${stock.market}-${stock.code}`}>
+                      <strong>{stock.market}｜{stock.code} {stock.name}</strong>
+                      <span>{stock.buyAppearances}/{stock.observedDays} 次進入淨買超前 100 名</span>
+                      <small>{stock.industry}｜最後上榜 {stock.latestObservedDate}｜當次淨買超 {stock.latestNetShares.toLocaleString("zh-TW")} 股</small>
+                    </div>
+                  ))}
+                  {!(strategyBrief?.persistence.recurringBuys.length) ? <div className="muted">尚未有個股達到重複買超上榜門檻。</div> : null}
+                </article>
+                <article className="strategy-detail-card">
+                  <h3>外資反覆列入淨賣超前 100 名的個股</h3>
+                  <p className="muted">依上市／上櫃各自的前 100 名榜單追蹤，不把兩市場不同日期混算。</p>
+                  {(strategyBrief?.persistence.recurringSells ?? []).map((stock)=>(
+                    <div className="persistence-row" key={`${stock.market}-${stock.code}`}>
+                      <strong>{stock.market}｜{stock.code} {stock.name}</strong>
+                      <span>{stock.sellAppearances}/{stock.observedDays} 次進入淨賣超前 100 名</span>
+                      <small>{stock.industry}｜最後上榜 {stock.latestObservedDate}｜當次淨賣超 {stock.latestNetShares.toLocaleString("zh-TW")} 股</small>
+                    </div>
+                  ))}
+                  {!(strategyBrief?.persistence.recurringSells.length) ? <div className="muted">尚未有個股達到重複賣超上榜門檻。</div> : null}
+                </article>
+              </div>
+              <div className="strategy-persistence-grid">
+                <article className="strategy-detail-card">
+                  <h3>今日未配對價量個股（逐檔診斷）</h3>
+                  <p className="muted">本區只列市場行情日期已對齊後，仍有個股欄位缺漏或來源缺列的項目。整個市場日期不一致、行情來源不可用或資料列整體無效，會在上方市場摘要顯示，不逐檔重複列成個股故障。共 {currentQuoteIssues.length.toLocaleString("zh-TW")} 檔個股問題，首頁依淨買賣超股數絕對值顯示前 10 檔。</p>
+                  {visibleCurrentQuoteIssues.map((issue) => (
+                    <div className="persistence-row" key={issue.market + "-" + issue.code}>
+                      <strong>{issue.market}｜{issue.code} {issue.name}</strong>
+                      <span>{issue.netShares > 0 ? "淨買超 " : issue.netShares < 0 ? "淨賣超 " : "持平 "}{Math.abs(issue.netShares).toLocaleString("zh-TW")} 股</span>
+                      <small>{issue.industry}｜{issue.reason}</small>
+                    </div>
+                  ))}
+                  {overflowCurrentQuoteIssues.length > 0 ? (
+                    <details className="issue-details">
+                      <summary>展開其餘 {overflowCurrentQuoteIssues.length.toLocaleString("zh-TW")} 檔完整診斷</summary>
+                      <div className="issue-overflow-list">
+                        {overflowCurrentQuoteIssues.map((issue) => (
+                          <div className="persistence-row" key={issue.market + "-" + issue.code}>
+                            <strong>{issue.market}｜{issue.code} {issue.name}</strong>
+                            <span>{issue.netShares > 0 ? "淨買超 " : issue.netShares < 0 ? "淨賣超 " : "持平 "}{Math.abs(issue.netShares).toLocaleString("zh-TW")} 股</span>
+                            <small>{issue.industry}｜{issue.reason}</small>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  ) : null}
+                  {overflowCurrentQuoteIssues.length > 0 ? (
+                    <p className="issue-print-note">另有 {overflowCurrentQuoteIssues.length.toLocaleString("zh-TW")} 檔未配對診斷未列入本次列印；完整清單請至網站展開查看。</p>
+                  ) : null}
+                  {!currentQuoteIssues.length ? <div className="muted">本次最新資料日沒有未配對個股。</div> : null}
+                </article>
+                <article className="strategy-detail-card">
+                  <h3>未配對歷史追蹤（近 20 個市場資料日）</h3>
+                  <p className="muted">以市場、股票代號及官方資料日去重；只有後續快照明確列入成功配對代號，才標示恢復。</p>
+                  {visibleHistoricalQuoteIssues.map((issue) => (
+                    <div className="persistence-row" key={issue.market + "-" + issue.code}>
+                      <strong>{issue.market}｜{issue.code} {issue.name}</strong>
+                      <span>{issue.resolutionStatus === "still-unmatched"
+                        ? "目前仍未配對"
+                        : issue.resolutionStatus === "recovered"
+                          ? "已確認恢復配對"
+                          : "後續資料日未觀察到此股"}｜{issue.occurrenceDays}/{issue.observedDays} 日發生</span>
+                      <small>首次 {issue.firstSeenDate}｜最近 {issue.lastSeenDate}｜{issue.reason}</small>
+                    </div>
+                  ))}
+                  {overflowHistoricalQuoteIssues.length > 0 ? (
+                    <details className="issue-details">
+                      <summary>展開其餘 {overflowHistoricalQuoteIssues.length.toLocaleString("zh-TW")} 筆歷史個股追蹤</summary>
+                      <div className="issue-overflow-list">
+                        {overflowHistoricalQuoteIssues.map((issue) => (
+                          <div className="persistence-row" key={issue.market + "-" + issue.code}>
+                            <strong>{issue.market}｜{issue.code} {issue.name}</strong>
+                            <span>{issue.resolutionStatus === "still-unmatched"
+                              ? "目前仍未配對"
+                              : issue.resolutionStatus === "recovered"
+                                ? "已確認恢復配對"
+                                : "後續資料日未觀察到此股"}｜{issue.occurrenceDays}/{issue.observedDays} 日發生</span>
+                            <small>首次 {issue.firstSeenDate}｜最近 {issue.lastSeenDate}｜{issue.reason}</small>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  ) : null}
+                  {overflowHistoricalQuoteIssues.length > 0 ? (
+                    <p className="issue-print-note">另有 {overflowHistoricalQuoteIssues.length.toLocaleString("zh-TW")} 筆歷史個股追蹤未列入本次列印；完整紀錄請至網站展開查看。</p>
+                  ) : null}
+                  {!historicalQuoteIssues.length ? <div className="muted">目前尚無可歸因至個股的歷史未配對紀錄；整體市場行情日期問題請看上方市場摘要。</div> : null}
+                </article>
+              </div>
+              <div className="analytics-note">
+                <strong>樣本限制</strong>
+                <span>目前歷史資料只從此策略版本正式部署並每日存檔後開始完整累積。產業持續性與未配對問題追蹤皆按不同官方資料日計算；個股反覆上榜只計算前 100 名快照。</span>
+              </div>
+            </div>
+
+            <div className="strategy-disclaimer">
+              **解讀原則：** 公開資料只能推估可能策略，不能確認外資各機構的真實意圖。個股資金估算採淨買賣股數乘同日收盤價，不是實際成交金額；資料日期不一致時不配對。
+            </div>
           </section>
 
           <section className="section panel trend-panel">
@@ -797,6 +1266,8 @@ export default function Home() {
             ))}
             <div className="disclaimer">資料更新時間可能受交易所公告時程、休市日及資料傳輸影響。各項指標必須先確認資料日期一致，才可比較。借券賣出餘額與融券餘額皆不能直接視為外資空單。</div>
           </section>
+            </div>
+          </details>
         </>
       ) : null}
 
