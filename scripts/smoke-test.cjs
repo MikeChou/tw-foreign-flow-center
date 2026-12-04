@@ -254,8 +254,25 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
       : market),
     foreignFlowBreadth: { ...matching.foreignFlowBreadth, asOf: null, stockCount: 0 },
   };
-  assert.equal(shouldPreserveExistingSnapshot(matching, degradedSameDaySnapshot), true);
+  assert.equal(
+    shouldPreserveExistingSnapshot(matching, degradedSameDaySnapshot),
+    false,
+    "an OTC-only degradation must not block the listed core snapshot",
+  );
   assert.equal(shouldPreserveExistingSnapshot(degradedSameDaySnapshot, matching), false);
+
+  const degradedListedSameDaySnapshot = {
+    ...matching,
+    foreignCashNetShares: { ...matching.foreignCashNetShares, value: null, asOf: null },
+    foreignMarketFlows: matching.foreignMarketFlows.map((market) => market.market === "上市"
+      ? { ...market, flowStatus: "unavailable", asOf: null, stockCount: 0 }
+      : market),
+  };
+  assert.equal(
+    shouldPreserveExistingSnapshot(matching, degradedListedSameDaySnapshot),
+    true,
+    "a listed-core degradation must preserve the prior complete core snapshot",
+  );
 
   // A single transient TPEx timeout is retried and the second request can recover the market.
   const requestsBeforeRetry = tpexInstitutionalRequestCount;
