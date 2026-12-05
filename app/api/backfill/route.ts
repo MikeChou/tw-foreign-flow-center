@@ -139,10 +139,14 @@ function parseTpexRows(raw: any, iso: string): Stock[] {
     const fields = table.fields;
     const codeIx = findField(fields, ["代號"]);
     const nameIx = findField(fields, ["名稱"]);
-    const buyIx = findField(fields, ["買進"], ["自營商"]);
-    const sellIx = findField(fields, ["賣出"], ["自營商"]);
-    let netIx = findField(fields, ["外資", "買賣超"], ["自營商"]);
-    if (netIx < 0) netIx = findField(fields, ["外資", "買賣超"]);
+    const isForeignShareColumn = (field: string) => {
+      const value = field.replace(/\\s+/g, "");
+      return (value.includes("外陸資") || value.includes("外資及陸資") || value.toLowerCase().includes("foreign"))
+        && value.includes("股數") && !value.includes("外資自營商");
+    };
+    const buyIx = fields.findIndex((field) => isForeignShareColumn(field) && field.includes("買進"));
+    const sellIx = fields.findIndex((field) => isForeignShareColumn(field) && field.includes("賣出"));
+    const netIx = fields.findIndex((field) => isForeignShareColumn(field) && field.includes("買賣超"));
     if (codeIx < 0 || nameIx < 0 || (netIx < 0 && (buyIx < 0 || sellIx < 0))) {
       throw new Error(`TPEx dailyTrade 欄位無法辨識：${fields.slice(0, 10).join("、")}`);
     }
