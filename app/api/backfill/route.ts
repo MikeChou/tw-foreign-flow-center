@@ -567,7 +567,7 @@ export async function GET(req: NextRequest) {
   const token = url.searchParams.get("token") ?? "";
   // One-time backfill authorization: only the SHA-256 digest is committed.
   // The original high-entropy token is never stored in this public repository.
-  const expectedTokenHash = "0e284a7c7a19fa509ec02c6dcce2044b1346a98628d332ea77fb1ae4100519d0";
+  const expectedTokenHash = "bf93a7843d4395ce2ae5889bab84c03f227057424ef637081aa401504b493d01";
   const suppliedTokenHash = createHash("sha256").update(token).digest("hex");
   if (!token || suppliedTokenHash !== expectedTokenHash) {
     console.warn("[backfill] authorization rejected", {
