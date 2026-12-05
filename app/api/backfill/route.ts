@@ -564,10 +564,10 @@ function calendarDates(from: string, to: string): string[] {
 
 export async function GET(req: NextRequest) {
   const url = new URL(req.url);
-  const token = url.searchParams.get("token") ?? "";
+  const token = url.searchParams.get("k") ?? "";
   // One-time backfill authorization: only the SHA-256 digest is committed.
   // The original high-entropy token is never stored in this public repository.
-  const expectedTokenHash = "d571236fb38c8b0124ddff7a3786f84b78cadd43022898592aedc89426727836";
+  const expectedTokenHash = "e00ea572b9cf25866806c4aeb8ad6ab77afd6fad7958785a95fee36d038b047d";
   const suppliedTokenHash = createHash("sha256").update(token).digest("hex");
   if (!token || suppliedTokenHash !== expectedTokenHash) {
     console.warn("[backfill] authorization rejected", {
