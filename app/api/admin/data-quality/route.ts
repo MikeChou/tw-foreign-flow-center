@@ -1,0 +1,194 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+type Row = Record<string, any>;
+
+const INDICATORS = [
+  ["listed_cash", "foreignCashNetShares"],
+  ["otc_cash", "otcForeignCashNetShares"],
+  ["combined_cash", "combinedForeignCashNetShares"],
+  ["futures", "futuresNetOi"],
+  ["securities_lending", "securitiesLendingSellBalance"],
+  ["margin", "marginShortBalance"],
+] as const;
+
+async function readAll<T extends Row>(
+  query: any,
+  label: string,
+): Promise<T[]> {
+  const pageSize = 1000;
+  const rows: T[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await query.range(from, from + pageSize - 1);
+    if (error) throw new Error(`${label}: ${error.message}`);
+    const page = (data ?? []) as T[];
+    rows.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return rows;
+}
+
+/**
+ * Read-only data quality audit. It never updates or repairs source records.
+ * Access is restricted to the existing server-side CRON_SECRET.
+ */
+export async function GET(req: NextRequest) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SECRET_KEY;
+  if (!url || !key) {
+    return NextResponse.json({ error: "Supabase server configuration is missing." }, { status: 503 });
+  }
+
+  try {
+    const supabase = createClient(url, key, { auth: { persistSession: false } });
+    const [core, markets, indices] = await Promise.all([
+      readAll<Row>(
+        supabase.from("daily_snapshots")
+          .select("trade_date,overall,score,payload")
+          .order("trade_date", { ascending: true }),
+        "daily_snapshots",
+      ),
+      readAll<Row>(
+        supabase.from("market_daily_snapshots")
+          .select("market,trade_date,flow_status,quote_status,payload")
+          .order("trade_date", { ascending: true }),
+        "market_daily_snapshots",
+      ),
+      readAll<Row>(
+        supabase.from("market_index_history")
+          .select("trade_date,taiex_close,otc_close,taiex_source_date,otc_source_date,taiex_source,otc_source")
+          .order("trade_date", { ascending: true }),
+        "market_index_history",
+      ),
+    ]);
+
+    const issues: Array<Record<string, unknown>> = [];
+    const indicatorSummary = INDICATORS.map(([id, field]) => {
+      let available = 0;
+      let unavailable = 0;
+      let invalid = 0;
+      let dateMismatch = 0;
+      for (const row of core) {
+        const metric = row.payload?.[field];
+        const value = metric?.value;
+        const hasValue = typeof value === "number" && Number.isFinite(value);
+        if (hasValue) available += 1;
+        else {
+          unavailable += 1;
+          if (value !== null && value !== undefined) invalid += 1;
+          if (issues.length < 200) issues.push({
+            code: "INDICATOR_UNAVAILABLE",
+            severity: "warning",
+            date: row.trade_date,
+            indicator: id,
+            detail: "指標值不可用；保留缺值，不以 0 代替。",
+          });
+        }
+        if (metric?.asOf && metric.asOf !== row.trade_date) {
+          dateMismatch += 1;
+          if (issues.length < 200) issues.push({
+            code: "INDICATOR_DATE_MISMATCH",
+            severity: "error",
+            date: row.trade_date,
+            indicator: id,
+            sourceDate: metric.asOf,
+            detail: "指標來源日期與核心快照交易日不一致。",
+          });
+        }
+        if (hasValue && !metric?.asOf) {
+          dateMismatch += 1;
+          if (issues.length < 200) issues.push({
+            code: "INDICATOR_SOURCE_DATE_MISSING",
+            severity: "error",
+            date: row.trade_date,
+            indicator: id,
+            detail: "有數值但缺少來源日期。",
+          });
+        }
+      }
+      return { indicator: id, total: core.length, available, unavailable, invalid, dateMismatch };
+    });
+
+    const indexDateSet = new Set(indices.map((row) => row.trade_date));
+    const coreDateSet = new Set(core.map((row) => row.trade_date));
+    const indexOnlyDates = indices
+      .filter((row) => !coreDateSet.has(row.trade_date) && (row.taiex_close !== null || row.otc_close !== null))
+      .map((row) => row.trade_date);
+    const coreWithoutIndexDates = core
+      .filter((row) => !indexDateSet.has(row.trade_date))
+      .map((row) => row.trade_date);
+
+    let indexDateMismatch = 0;
+    for (const row of indices) {
+      for (const [field, sourceDateField] of [
+        ["taiex_close", "taiex_source_date"],
+        ["otc_close", "otc_source_date"],
+      ] as const) {
+        if (row[field] !== null && row[field] !== undefined && row[sourceDateField] !== row.trade_date) {
+          indexDateMismatch += 1;
+          if (issues.length < 200) issues.push({
+            code: "INDEX_SOURCE_DATE_MISMATCH",
+            severity: "error",
+            date: row.trade_date,
+            field,
+            sourceDate: row[sourceDateField],
+            detail: "指數來源日期與資料列交易日不一致。",
+          });
+        }
+      }
+    }
+
+    const marketSummary = ["上市", "上櫃"].map((market) => {
+      const rows = markets.filter((row) => row.market === market);
+      const unavailable = rows.filter((row) => row.flow_status !== "available").length;
+      return { market, total: rows.length, available: rows.length - unavailable, unavailable };
+    });
+
+    if (indexOnlyDates.length) issues.push({
+      code: "INDEX_ONLY_SESSIONS",
+      severity: "info",
+      count: indexOnlyDates.length,
+      dates: indexOnlyDates,
+      detail: "官方指數有資料但沒有核心籌碼快照；這是有效交易日錨點，不視為錯誤。",
+    });
+    if (coreWithoutIndexDates.length) issues.push({
+      code: "CORE_WITHOUT_INDEX",
+      severity: "warning",
+      count: coreWithoutIndexDates.length,
+      dates: coreWithoutIndexDates.slice(0, 50),
+      detail: "核心快照缺少同日官方指數資料。",
+    });
+
+    const errorCount = issues.filter((item) => item.severity === "error").length;
+    const warningCount = issues.filter((item) => item.severity === "warning").length;
+    const status = errorCount > 0 ? "failed" : warningCount > 0 ? "warning" : "passed";
+
+    return NextResponse.json({
+      auditType: "read_only",
+      status,
+      generatedAt: new Date().toISOString(),
+      coverage: {
+        coreSnapshots: { count: core.length, firstDate: core[0]?.trade_date ?? null, lastDate: core.at(-1)?.trade_date ?? null },
+        marketSnapshots: marketSummary,
+        indexHistory: { count: indices.length, firstDate: indices[0]?.trade_date ?? null, lastDate: indices.at(-1)?.trade_date ?? null },
+      },
+      indicators: indicatorSummary,
+      indexChecks: { sourceDateMismatch: indexDateMismatch, indexOnlySessions: indexOnlyDates, coreWithoutIndexDates },
+      issueCount: { errors: errorCount, warnings: warningCount, total: issues.length, truncated: issues.length >= 200 },
+      issues,
+      note: "唯讀稽核；本 API 不會修復、覆寫或刪除任何歷史資料。",
+    }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : "資料品質稽核失敗";
+    console.error("[data-quality] Read-only audit failed.", { message });
+    return NextResponse.json({ error: message }, { status: 502, headers: { "Cache-Control": "no-store" } });
+  }
+}
