@@ -153,30 +153,72 @@ function findField(fields: string[], includes: string[], excludes: string[] = []
   });
 }
 
+function parseListedHtml(html: string): Stock[] {
+  const rows = html.match(/<tr\\b[^>]*>[\\s\\S]*?<\\/tr>/gi) ?? [];
+  const stocks: Stock[] = [];
+  for (const htmlRow of rows) {
+    const cells = (htmlRow.match(/<t[dh]\\b[^>]*>[\\s\\S]*?<\\/t[dh]>/gi) ?? []).map(htmlText);
+    if (cells.length < 5 || !isStockCode(cells[0])) continue;
+    const buy = number(cells[2]);
+    const sell = number(cells[3]);
+    const net = number(cells[4]);
+    if (buy === null || sell === null || net === null) continue;
+    stocks.push({
+      market: "上市", code: cells[0].trim(), name: cells[1] ?? "",
+      industry: "未分類", buyShares: buy, sellShares: sell, netShares: net,
+    });
+  }
+  return stocks;
+}
+
 async function fetchListedCash(iso: string): Promise<{ stocks: Stock[]; total: number }> {
   const ymd = iso.replace(/-/g, "");
-  const raw = await requestJson(`${TWSE_T86}?response=json&date=${ymd}&selectType=ALLBUT0999`);
-  const table = tableOf(raw, 5);
-  if (!table || !table.data.length) throw new Error("TWSE T86 無交易資料");
-  const code = findField(table.fields, ["證券代號"]);
-  const name = findField(table.fields, ["證券名稱"]);
-  const buy = findField(table.fields, ["外陸資買進股數"]);
-  const sell = findField(table.fields, ["外陸資賣出股數"]);
-  const net = findField(table.fields, ["外陸資買賣超股數"]);
-  if ([code, name, buy, sell, net].some((index) => index < 0)) throw new Error("T86 欄位辨識失敗");
-  const stocks: Stock[] = table.data
-    .filter((row: any[]) => Array.isArray(row) && isStockCode(row[code]))
-    .map((row: any[]) => ({
-      market: "上市",
-      code: String(row[code]).trim(),
-      name: String(row[name] ?? "").trim(),
-      industry: "未分類",
-      buyShares: number(row[buy]),
-      sellShares: number(row[sell]),
-      netShares: number(row[net]) ?? 0,
-    }));
-  if (!stocks.length) throw new Error("T86 沒有可用的普通股資料");
-  return { stocks, total: stocks.reduce((sum, stock) => sum + stock.netShares, 0) };
+  const jsonUrls = [
+    `${TWSE_T86}?response=json&date=${ymd}&selectType=ALLBUT0999`,
+    `https://www.twse.com.tw/fund/T86?response=json&date=${ymd}&selectType=ALLBUT0999`,
+    `https://www.twse.com.tw/exchangeReport/T86?response=json&date=${ymd}&selectType=ALLBUT0999`,
+  ];
+  const failures: string[] = [];
+  for (const url of jsonUrls) {
+    try {
+      const raw = await requestJson(url);
+      const table = tableOf(raw, 5);
+      if (!table || !table.data.length) throw new Error("T86 JSON 無資料表");
+      const code = findField(table.fields, ["證券代號"]);
+      const name = findField(table.fields, ["證券名稱"]);
+      const buy = findField(table.fields, ["外陸資買進股數"]);
+      const sell = findField(table.fields, ["外陸資賣出股數"]);
+      const net = findField(table.fields, ["外陸資買賣超股數"]);
+      if ([code, name, buy, sell, net].some((index) => index < 0)) throw new Error("T86 JSON 欄位辨識失敗");
+      const stocks: Stock[] = table.data
+        .filter((row: any[]) => Array.isArray(row) && isStockCode(row[code]))
+        .map((row: any[]) => ({
+          market: "上市", code: String(row[code]).trim(), name: String(row[name] ?? "").trim(),
+          industry: "未分類", buyShares: number(row[buy]), sellShares: number(row[sell]),
+          netShares: number(row[net]) ?? 0,
+        }));
+      if (!stocks.length) throw new Error("T86 JSON 沒有可用普通股資料");
+      return { stocks, total: stocks.reduce((sum, stock) => sum + stock.netShares, 0) };
+    } catch (error: unknown) {
+      failures.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  const htmlUrls = [
+    `${TWSE_T86}?date=${ymd}&selectType=ALLBUT0999&response=html`,
+    `https://www.twse.com.tw/fund/T86?date=${ymd}&selectType=ALLBUT0999&response=html`,
+  ];
+  for (const url of htmlUrls) {
+    try {
+      const html = await requestText(url, { Referer: "https://www.twse.com.tw/zh/trading/foreign/t86.html" });
+      const stocks = parseListedHtml(html);
+      if (!stocks.length) throw new Error("T86 HTML 沒有可辨識的普通股資料");
+      return { stocks, total: stocks.reduce((sum, stock) => sum + stock.netShares, 0) };
+    } catch (error: unknown) {
+      failures.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+  throw new Error(`TWSE T86 all JSON/HTML routes failed: ${failures.slice(-4).join(" | ")}`);
 }
 
 function objectValue(row: Record<string, unknown>, predicate: (key: string) => boolean): unknown {
@@ -301,20 +343,21 @@ function fetchTaifexNet(html: string, iso: string): number {
 async function fetchFutures(iso: string): Promise<number> {
   const date = iso.replace(/-/g, "/");
   const query = encodeURIComponent(date);
-  const urls = [
-    `https://www.taifex.com.tw/cht/3/futContractsDate?queryDate=${query}`,
-    `https://www.taifex.com.tw/enl/eng3/futContractsDate?queryDate=${query}`,
-  ];
+  const hosts = ["https://www.bq888.taifex.com.tw", "https://www.taifex.com.tw"];
+  const paths = ["/enl/eng3/futContractsDate", "/cht/3/futContractsDate"];
   let lastError: unknown = null;
-  for (const url of urls) {
-    try {
-      const html = await requestText(url, {
-        Referer: "https://www.taifex.com.tw/",
-        Origin: "https://www.taifex.com.tw",
-      });
-      return fetchTaifexNet(html, iso);
-    } catch (error: unknown) {
-      lastError = error;
+  for (const host of hosts) {
+    for (const path of paths) {
+      const url = `${host}${path}?queryDate=${query}`;
+      try {
+        const html = await requestText(url, {
+          Referer: `${host}/`,
+          Origin: host,
+        });
+        return fetchTaifexNet(html, iso);
+      } catch (error: unknown) {
+        lastError = error;
+      }
     }
   }
   throw lastError instanceof Error ? lastError : new Error("TAIFEX 歷史查詢失敗");
@@ -550,7 +593,7 @@ export async function GET(req: NextRequest) {
   const industryMaps = await fetchIndustryMap();
   const summary = { examinedCalendarDays: dates.length, tradingDays: 0, coreInserted: 0, corePreserved: 0, marketInserted: 0, marketPreserved: 0, nonTradingDays: 0, partialDays: 0, errors: [] as Array<{ date: string; error: string }> };
 
-  await mapConcurrent(dates, 2, async (date) => {
+  await mapConcurrent(dates, 1, async (date) => {
     try {
       const [listedResult, otcResult, futuresResult, sblResult, marginResult, indexResult] = await Promise.allSettled([
         fetchListedCash(date),
