@@ -135,7 +135,7 @@ export async function GET(req: NextRequest) {
     if (existing?.payload && shouldPreserveExistingSnapshot(existing.payload, snap)) {
       return NextResponse.json({
         ok: marketArchiveErrors.length === 0, partial: marketArchiveErrors.length > 0,
-        skipped: true, coreSaved: true, tradeDate: snap.tradeDate, marketArchives, marketArchiveErrors,
+        skipped: true, coreSaved: true, tradeDate: snap.tradeDate, marketArchives, marketArchiveErrors, indexArchives,
       }, { status: marketArchiveErrors.length ? 207 : 200 });
     }
 
