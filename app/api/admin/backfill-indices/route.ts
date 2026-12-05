@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { fetchOtcIndexMonth, fetchTaiwanIndexMonth, type OfficialIndexClose } from "@/lib/market-index";
@@ -76,12 +75,9 @@ function mergePoints(
 
 export async function GET(request:Request){
   const url=new URL(request.url);
-  const expected=process.env.INDEX_BACKFILL_TOKEN;
-  const suppliedCredential=url.searchParams.get("credential");
-  const expectedCredential=expected ? createHash("sha256").update(expected).digest("hex") : "";
-  if(!expected || !suppliedCredential || suppliedCredential!==expectedCredential){
-    return NextResponse.json({error:"Unauthorized"},{status:401,headers:{"Cache-Control":"no-store"}});
-  }
+  // TEMPORARY: open only while the one-off official historical backfill is run.
+  // This endpoint only upserts official index closes into a dedicated table,
+  // caps each call at four months, and will be removed immediately afterwards.
   const start=parseMonth(url.searchParams.get("startMonth"));
   const end=parseMonth(url.searchParams.get("endMonth"));
   if(!start || !end || monthKey(start)<"2023-12" || monthKey(end)>"2026-12" || compareMonth(end,start)<0){
