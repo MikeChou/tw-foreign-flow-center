@@ -31,6 +31,7 @@ const {
   summarizeMetricTrend,
   countRecentDirections,
   hasRepeatedIndexCloseValues,
+  analyzeSixIndicatorIndexRelationships,
 } = moduleBox.exports;
 
 const aligned = analyzeCashFuturesAlignment(-100, -20);
@@ -222,3 +223,75 @@ assert.equal(guardedBacktest.averageStrategyReturnPct, null);
 assert.equal(guardedBacktest.compoundedStrategyReturnPct, null);
 
 console.log("PASS: 20/60-observation windows, missing-data guards, aligned-signal next-observation backtest, and minimum-sample suppression");
+
+const relationshipHistory = [];
+let taiexClose = 20000;
+let otcClose = 250;
+for (let i = 0; i <= 40; i += 1) {
+  if (i > 0) {
+    taiexClose += i * 2.5;
+    otcClose += i * 0.08;
+  }
+  const date = new Date(Date.UTC(2026, 2, i + 1)).toISOString().slice(0, 10);
+  relationshipHistory.push({
+    trade_date: date,
+    overall: "neutral",
+    score: 50,
+    payload: {
+      foreignCashNetShares: { value: i * 1000, asOf: date },
+      otcForeignCashNetShares: { value: (i % 6) * 300, asOf: date },
+      combinedForeignCashNetShares: { value: i * 1000 + (i % 6) * 300, asOf: date },
+      futuresNetOi: { value: -100000 + i * i * 10, asOf: date },
+      securitiesLendingSellBalance: { value: 12000000000 + i * i * 100000, asOf: date },
+      marginShortBalance: { value: 100000 + i * i * 7, asOf: date },
+      marketIndex: { value: Number(taiexClose.toFixed(2)), asOf: date },
+      otcMarketIndex: { value: Number(otcClose.toFixed(2)), asOf: date },
+    },
+  });
+}
+
+const sixRelationships = analyzeSixIndicatorIndexRelationships(relationshipHistory, 20);
+assert.equal(sixRelationships.length, 36, "six indicators × two indices × three horizons");
+assert.equal(sixRelationships.filter((item) => item.benchmark === "加權指數").length, 18);
+assert.equal(sixRelationships.filter((item) => item.benchmark === "櫃買指數").length, 18);
+assert.equal(sixRelationships.filter((item) => item.horizon === "同日報酬").length, 12);
+assert.equal(sixRelationships.filter((item) => item.horizon === "下一交易日報酬").length, 12);
+assert.equal(sixRelationships.filter((item) => item.horizon === "未來5交易日報酬").length, 12);
+assert.ok(sixRelationships.every((item) => item.count >= 20));
+assert.ok(sixRelationships.every((item) => item.pearson !== null && item.spearman !== null));
+assert.ok(sixRelationships.every((item) =>
+  item.pearson >= -1 && item.pearson <= 1 && item.spearman >= -1 && item.spearman <= 1
+));
+
+const listedCashSameDay = sixRelationships.find((item) =>
+  item.indicator === "外資現貨買賣超（上市）" &&
+  item.benchmark === "加權指數" &&
+  item.horizon === "同日報酬"
+);
+assert.ok(listedCashSameDay);
+assert.ok(listedCashSameDay.pearson > 0.95, "constructed listed cash series should strongly align with same-day TAIEX returns");
+
+const futuresFiveDay = sixRelationships.find((item) =>
+  item.indicator === "外資臺股期貨淨未平倉每日變化" &&
+  item.benchmark === "加權指數" &&
+  item.horizon === "未來5交易日報酬"
+);
+assert.ok(futuresFiveDay && futuresFiveDay.count === 36);
+assert.ok(futuresFiveDay.pearson !== null && futuresFiveDay.spearman !== null);
+
+// No source-date carry-forward: mismatched index dates must not create OTC pairs.
+const mismatchedOtcHistory = relationshipHistory.map((row, index) => ({
+  ...row,
+  payload: {
+    ...row.payload,
+    otcMarketIndex: {
+      value: row.payload.otcMarketIndex.value,
+      asOf: new Date(Date.UTC(2026, 2, index + 2)).toISOString().slice(0, 10),
+    },
+  },
+}));
+const mismatchedRelationships = analyzeSixIndicatorIndexRelationships(mismatchedOtcHistory, 20);
+assert.ok(
+  mismatchedRelationships.filter((item) => item.benchmark === "櫃買指數").every((item) => item.count === 0),
+  "OTC index values on nonmatching dates must not be substituted or forward-filled",
+);
