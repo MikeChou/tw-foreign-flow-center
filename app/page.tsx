@@ -282,6 +282,19 @@ function correlationText(summary: { count: number; minimumSamples: number; coeff
   return "線性相關接近零；仍可能存在非線性或其他時間關係。";
 }
 
+function DirectionArrow({ value }: { value: number | null }) {
+  if (value === null || value === 0) return null;
+  const isPositive = value > 0;
+  return (
+    <span
+      className={`direction-arrow ${isPositive ? "direction-up" : "direction-down"}`}
+      aria-hidden="true"
+    >
+      {isPositive ? "▲" : "▼"}
+    </span>
+  );
+}
+
 function MetricCard({ title, m, desc }: { title: string; m: Metric; desc: string }) {
   return (
     <div className="metric">
@@ -473,9 +486,9 @@ export default function Home() {
               </div>
             </div>
             <div className="daily-brief-metrics">
-              <article><span>上市外資現貨</span><strong>{data.foreignCashNetShares.value === null ? "資料不足" : `${data.foreignCashNetShares.value > 0 ? "+" : ""}${(data.foreignCashNetShares.value / 100000000).toFixed(2)} 億股`}</strong><small>{data.foreignCashNetShares.asOf ?? "日期未取得"}</small></article>
-              <article><span>台指期外資淨未平倉</span><strong>{data.futuresNetOi.value === null ? "資料不足" : `${data.futuresNetOi.value > 0 ? "+" : ""}${data.futuresNetOi.value.toLocaleString("zh-TW")} 口`}</strong><small>{data.futuresNetOi.asOf ?? "日期未取得"}</small></article>
-              <article><span>上櫃外資現貨</span><strong>{data.otcForeignCashNetShares.value === null ? "資料暫缺" : `${data.otcForeignCashNetShares.value > 0 ? "+" : ""}${(data.otcForeignCashNetShares.value / 100000000).toFixed(2)} 億股`}</strong><small>{data.otcForeignCashNetShares.asOf ?? "獨立來源日期未取得"}</small></article>
+              <article><span>上市外資現貨</span><strong><DirectionArrow value={data.foreignCashNetShares.value} />{data.foreignCashNetShares.value === null ? "資料不足" : `${data.foreignCashNetShares.value > 0 ? "+" : ""}${(data.foreignCashNetShares.value / 100000000).toFixed(2)} 億股`}</strong><small>{data.foreignCashNetShares.asOf ?? "日期未取得"}</small></article>
+              <article><span>台指期外資淨未平倉</span><strong><DirectionArrow value={data.futuresNetOi.value} />{data.futuresNetOi.value === null ? "資料不足" : `${data.futuresNetOi.value > 0 ? "+" : ""}${data.futuresNetOi.value.toLocaleString("zh-TW")} 口`}</strong><small>{data.futuresNetOi.asOf ?? "日期未取得"}</small></article>
+              <article><span>上櫃外資現貨</span><strong><DirectionArrow value={data.otcForeignCashNetShares.value} />{data.otcForeignCashNetShares.value === null ? "資料暫缺" : `${data.otcForeignCashNetShares.value > 0 ? "+" : ""}${(data.otcForeignCashNetShares.value / 100000000).toFixed(2)} 億股`}</strong><small>{data.otcForeignCashNetShares.asOf ?? "獨立來源日期未取得"}</small></article>
               <article><span>加權股價指數</span><strong>{data.marketIndex.value === null ? "資料不足" : data.marketIndex.value.toLocaleString("zh-TW", { maximumFractionDigits: 2 })}</strong><small>{data.marketIndex.asOf ?? "日期未取得"}</small></article>
             </div>
             <div className={`brief-alignment ${coreDatesAligned ? cashFuturesAlignment.tone : "unavailable"}`}>
