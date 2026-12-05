@@ -60,98 +60,56 @@ export async function GET() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SECRET_KEY;
   if (!url || !key) {
-    return NextResponse.json({ configured: false, count: 0, rows: [], error: "Supabase server configuration is missing." },
-      { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json(
+      { configured: false, count: 0, rows: [], error: "Supabase server configuration is missing." },
+      { headers: { "Cache-Control": "no-store" } },
+    );
   }
+
   const supabase = createClient(url, key, { auth: { persistSession: false } });
   const supabaseProjectRef = (() => {
     try { return new URL(url).hostname.split(".")[0]; }
     catch { return "invalid-url"; }
   })();
-  const { data: coreRows, error: coreError } = await supabase
-    .from("daily_snapshots").select("trade_date, overall, score, payload")
-    .order("trade_date", { ascending: false }).limit(800);
-  if (coreError) {
-    return NextResponse.json({ configured: true, count: 0, rows: [], error: coreError.message, code: coreError.code },
-      { status: 502, headers: { "Cache-Control": "no-store" } });
-  }
-  const { data: marketRows, error: marketError } = await supabase
-    .from("market_daily_snapshots").select("market, trade_date, payload")
-    .order("trade_date", { ascending: false }).limit(1600);
-  if (marketError) {
-    console.warn("[history] Independent market history unavailable; apply the updated Supabase schema.", {
-      message: marketError.message, code: marketError.code,
+
+  // Read a database-side compact projection instead of transferring full raw
+  // stock-ranking JSON for every historical trading day.
+  const { data: coreRows, error } = await supabase
+    .from("history_snapshots_compact")
+    .select("trade_date, overall, score, payload")
+    .order("trade_date", { ascending: false })
+    .limit(800);
+
+  if (error) {
+    console.error("[history] Compact history query failed.", {
+      supabaseProjectRef,
+      message: error.message,
+      code: error.code,
     });
+    return NextResponse.json(
+      { configured: true, count: 0, rows: [], error: error.message, code: error.code },
+      { status: 502, headers: { "Cache-Control": "no-store" } },
+    );
   }
 
-  const rowsByDate = new Map<string, any>();
-  const ascendingCore = [...(coreRows ?? [])].reverse();
-  for (let i = 0; i < ascendingCore.length; i++) {
-    const row = ascendingCore[i];
-    const includeRankings = i >= Math.max(0, ascendingCore.length - 20);
-    rowsByDate.set(row.trade_date, compactCoreSnapshot(row, includeRankings));
-  }
-  const { count: exactCoreCount, error: exactCountError } = await supabase
-    .from("daily_snapshots").select("trade_date", { count: "exact", head: true });
-  console.info("[history] Core snapshot query completed.", {
-    supabaseProjectRef,
-    exactCoreCount,
-    exactCountError: exactCountError?.message ?? null,
-    rowCount: coreRows?.length ?? 0,
-    dates: (coreRows ?? []).map((row: any) => row.trade_date),
+  const ascendingRows = [...(coreRows ?? [])].reverse();
+  const rows = ascendingRows.map((row: any, index: number) => {
+    const includeRankings = index >= Math.max(0, ascendingRows.length - 20);
+    return compactCoreSnapshot(row, includeRankings);
   });
 
-  const independent = marketRows ?? [];
+  console.info("[history] Compact history query completed.", {
+    supabaseProjectRef,
+    rowCount: rows.length,
+    firstDate: rows[0]?.trade_date ?? null,
+    lastDate: rows[rows.length - 1]?.trade_date ?? null,
+  });
 
-  // Reconcile dates from independent market history against the core history
-  // table. This targeted fallback prevents a transient/inconsistent broad
-  // history read from downgrading a real core record to "unavailable".
-  const missingCoreDates = [...new Set(independent.map((row: any) => String(row.trade_date)))]
-    .filter((date) => !rowsByDate.has(date));
-  if (missingCoreDates.length > 0) {
-    const { data: recoveredCoreRows, error: recoveryError } = await supabase
-      .from("daily_snapshots")
-      .select("trade_date, overall, score, payload")
-      .in("trade_date", missingCoreDates);
-
-    console.info("[history] Targeted core snapshot reconciliation.", {
-      requestedDates: missingCoreDates,
-      recoveredDates: (recoveredCoreRows ?? []).map((row: any) => row.trade_date),
-      error: recoveryError?.message ?? null,
-    });
-
-    for (const row of recoveredCoreRows ?? []) {
-      rowsByDate.set(row.trade_date, compactCoreSnapshot(row, false));
-    }
-  }
-  const rankedMarketDates = new Set<string>();
-  const rankedCounts: Record<string, number> = { "上市": 0, "上櫃": 0 };
-  for (const row of independent) {
-    const name = String(row.market), count = rankedCounts[name];
-    if (count === undefined) continue;
-    if (count < 20) rankedMarketDates.add(`${name}:${row.trade_date}`);
-    rankedCounts[name] = count + 1;
-  }
-  for (const row of [...independent].reverse()) {
-    const date = String(row.trade_date), name = String(row.market);
-    const snapshot = compactMarketSnapshot(row.payload ?? {}, rankedMarketDates.has(`${name}:${date}`));
-    const existing = rowsByDate.get(date) ?? { trade_date: date, overall: "unavailable", score: null, payload: {} };
-    const oldMarkets = Array.isArray(existing.payload.foreignMarketFlows) ? existing.payload.foreignMarketFlows : [];
-    rowsByDate.set(date, {
-      ...existing,
-      payload: {
-        ...existing.payload,
-        foreignMarketFlows: [
-          ...oldMarkets.filter((market: any) => market.market !== name),
-          snapshot,
-        ].sort((a: any, b: any) => a.market.localeCompare(b.market)),
-      },
-    });
-  }
-  const rows = [...rowsByDate.values()].sort((a, b) => a.trade_date.localeCompare(b.trade_date));
   return NextResponse.json({
-    configured: true, count: rows.length, rows,
-    independentMarketHistory: !marketError,
-    marketHistoryWarning: marketError?.message ?? null,
+    configured: true,
+    count: rows.length,
+    rows,
+    independentMarketHistory: true,
+    marketHistoryWarning: null,
   }, { headers: { "Cache-Control": "no-store" } });
 }
