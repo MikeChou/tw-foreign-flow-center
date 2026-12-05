@@ -30,6 +30,7 @@ const {
   analyzeCashFuturesAlignment,
   summarizeMetricTrend,
   countRecentDirections,
+  hasRepeatedIndexCloseValues,
 } = moduleBox.exports;
 
 const aligned = analyzeCashFuturesAlignment(-100, -20);
@@ -89,6 +90,34 @@ assert.equal(futures.change, 40);
 
 const index = summarizeMetricTrend(history, "marketIndex", 5);
 assert.equal(index.percentChange, 4);
+
+assert.equal(hasRepeatedIndexCloseValues(history, 4), false);
+const repeatedIndexHistory = [
+  "2026-12-01",
+  "2026-12-02",
+  "2026-12-03",
+  "2026-12-04",
+].map((date) => ({
+  trade_date: date,
+  overall: "neutral",
+  score: 50,
+  payload: { marketIndex: { value: 28000, asOf: date } },
+}));
+assert.equal(hasRepeatedIndexCloseValues(repeatedIndexHistory, 4), true);
+const repeatedSnapshotOnly = [
+  ...repeatedIndexHistory.slice(0, 3),
+  {
+    trade_date: "2026-12-05",
+    overall: "neutral",
+    score: 50,
+    payload: { marketIndex: { value: 28000, asOf: "2026-12-03" } },
+  },
+];
+assert.equal(
+  hasRepeatedIndexCloseValues(repeatedSnapshotOnly, 4),
+  false,
+  "duplicate snapshots of one source date must not count as separate repeated trading closes",
+);
 
 const directions = countRecentDirections(history, 7);
 assert.equal(directions.count, 6);

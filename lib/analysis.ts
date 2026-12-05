@@ -115,6 +115,35 @@ export function analyzeCashFuturesAlignment(
   };
 }
 
+/**
+ * Detect repeated official index closes across distinct source dates.
+ * Four or more consecutive identical daily closes are treated as suspect:
+ * TWSE monthly FMTQIK payloads must be matched to each row's actual date.
+ * Repeated snapshots of one source date are deduplicated before counting.
+ */
+export function hasRepeatedIndexCloseValues(
+  history: HistoryRow[],
+  minimumConsecutive = 4,
+): boolean {
+  const byDate = new Map<string, number>();
+  for (const row of history) {
+    const point = metricValue(row, "marketIndex");
+    if (point) byDate.set(point.date, point.value);
+  }
+
+  const points = [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b));
+  let previousValue: number | null = null;
+  let consecutive = 0;
+
+  for (const [, value] of points) {
+    if (previousValue !== null && value === previousValue) consecutive += 1;
+    else consecutive = 1;
+    previousValue = value;
+    if (consecutive >= minimumConsecutive) return true;
+  }
+  return false;
+}
+
 function metricValue(row: HistoryRow, key: TrendMetricKey): { date: string; value: number } | null {
   const metric = row.payload?.[key];
   const value = metric?.value;

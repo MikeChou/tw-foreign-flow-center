@@ -9,6 +9,7 @@ import {
   analyzeHistoricalRelationships,
   backtestAlignedCashFuturesSignals,
   countRecentDirections,
+  hasRepeatedIndexCloseValues,
   summarizeMetricTrend,
 } from "@/lib/analysis";
 import {
@@ -400,6 +401,10 @@ export default function Home() {
   const lendingMomentum = summarizeMetricTrend(history, "securitiesLendingSellBalance", 5);
   const marginMomentum = summarizeMetricTrend(history, "marginShortBalance", 5);
   const indexMomentum = summarizeMetricTrend(history, "marketIndex", 5);
+  const indexHistorySuspect = useMemo(
+    () => hasRepeatedIndexCloseValues(history, 4),
+    [history],
+  );
   const historicalRelationships = useMemo(
     () => analyzeHistoricalRelationships(history, 20),
     [history],
@@ -928,6 +933,7 @@ export default function Home() {
 
             <div className="trend-description">{selectedOption.description}</div>
 
+            {!(indexHistorySuspect && trendKey === "marketIndex") ? (
             <div className="trend-stats">
               <div className="trend-stat">
                 <span>最新數值</span>
@@ -949,7 +955,14 @@ export default function Home() {
                 <small>依所選指標的有效數值計算</small>
               </div>
             </div>
+            ) : null}
 
+            {indexHistorySuspect && trendKey === "marketIndex" ? (
+              <div className="critical-risk index-data-warning">
+                <strong>大盤指數歷史資料待補正，暫停顯示趨勢</strong>
+                <span>系統已修正每日指數擷取方式，但舊快照仍含有月初指數重複值。為避免誤判，這段歷史資料暫不繪圖、不計算區間漲跌；待舊資料補正後恢復。</span>
+              </div>
+            ) : (
             <div className="chart-wrap">
               {series.length > 0 ? (
                 <ResponsiveContainer width="100%" height={300}>
@@ -990,8 +1003,10 @@ export default function Home() {
                 <div className="empty-chart">尚無可繪製的歷史數值。</div>
               )}
             </div>
+            )}
 
-            {validPoints.length < 2 ? (
+            {!(indexHistorySuspect && trendKey === "marketIndex") ? (
+            validPoints.length < 2 ? (
               <div className="history-notice">
                 <strong>趨勢資料正在累積中</strong>
                 <span>
@@ -1005,8 +1020,9 @@ export default function Home() {
                   圖表比較的是連續已存檔快照，不保證每筆都是相鄰交易日。指標上升或下降代表數值變化，不應單獨視為買進或賣出訊號。
                 </span>
               </div>
-            )}
+            ) : null}
 
+            {!(indexHistorySuspect && trendKey === "marketIndex") ? (
             <div className="recent-heading">
               <h3>最近已存檔資料</h3>
               <span>顯示最新 10 筆；表格數值依目前選取指標切換</span>
@@ -1041,6 +1057,7 @@ export default function Home() {
               </table>
               {recentRows.length === 0 ? <div className="empty-chart">目前沒有歷史存檔。</div> : null}
             </div>
+            ) : null}
 
             {historyError ? <div className="error history-error">歷史資料讀取提醒：{historyError}</div> : null}
             {!historyConfigured ? <div className="error history-error">歷史資料庫尚未完成設定。</div> : null}
@@ -1123,11 +1140,15 @@ export default function Home() {
               </article>
               <article className="momentum-card">
                 <span className="momentum-label">加權指數區間變化</span>
-                <strong>{indexMomentum.percentChange === null
-                  ? "尚待更多資料"
-                  : `${indexMomentum.percentChange > 0 ? "+" : ""}${indexMomentum.percentChange.toFixed(2)}%`}</strong>
-                <small>{sampleRangeText(indexMomentum)}</small>
-                <p>以所選區間第一筆至最後一筆指數計算漲跌幅；資料日期以指數來源為準。</p>
+                <strong>{indexHistorySuspect
+                  ? "暫停計算"
+                  : indexMomentum.percentChange === null
+                    ? "尚待更多資料"
+                    : `${indexMomentum.percentChange > 0 ? "+" : ""}${indexMomentum.percentChange.toFixed(2)}%`}</strong>
+                <small>{indexHistorySuspect ? "歷史資料待補正" : sampleRangeText(indexMomentum)}</small>
+                <p>{indexHistorySuspect
+                  ? "舊版指數快照有日期配對錯誤；補正完成後才恢復計算。"
+                  : "以所選區間第一筆至最後一筆指數計算漲跌幅；資料日期以指數來源為準。"}</p>
               </article>
             </div>
 
@@ -1155,6 +1176,12 @@ export default function Home() {
               <span>現貨與期貨訊號必須按相同來源日期配對；當日報酬使用指數前一筆資料日比較，下一交易日報酬使用訊號日之後的下一筆指數資料日。期貨變化只在相鄰指數資料日均有期貨數值時才納入。</span>
             </div>
 
+{indexHistorySuspect ? (
+              <div className="critical-risk index-data-warning">
+                <strong>歷史籌碼與大盤相關性暫停顯示</strong>
+                <span>目前歷史指數曾將每月第一個交易日的收盤值重複寫入其他交易日，會扭曲同日及後續報酬。新版已修正擷取程式；舊資料補正完成前，不顯示相關係數或樣本結論。</span>
+              </div>
+            ) : (
             <div className="correlation-grid">
               {historicalRelationships.map((relationship) => (
                 <article className="correlation-card" key={relationship.key}>
@@ -1176,6 +1203,7 @@ export default function Home() {
                 </article>
               ))}
             </div>
+            )}
 
             <div className="relationship-warning">
               <strong>重要限制</strong>

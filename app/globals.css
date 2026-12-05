@@ -694,3 +694,22 @@ small{color:#292d32!important;font-size:12px}
 .critical-risk span{
   color:#9f1b23!important;
 }
+
+
+/* Data-quality warning shown while legacy index history is being corrected. */
+.index-data-warning{
+  display:flex;
+  flex-direction:column;
+  gap:5px;
+  margin:14px 0;
+  padding:14px 16px;
+  border-left:4px solid #b4232c!important;
+  border-radius:0 9px 9px 0;
+  font-size:13px;
+  line-height:1.8;
+}
+.index-data-warning strong{font-size:14px}
+@media(max-width:560px){
+  .index-data-warning{padding:12px 13px;font-size:12px}
+  .index-data-warning strong{font-size:13px}
+}
