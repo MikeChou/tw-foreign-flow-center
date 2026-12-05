@@ -197,7 +197,7 @@ const LABELS: Record<string, string> = {
   unavailable: "資料不足",
 };
 
-const RANGES = [7, 30, 60, 90];
+const RANGES = [7, 30, 60, 90, 180, 365, 730];
 
 function fmt(value: number | null | undefined) {
   return value === null || value === undefined ? "資料尚未取得" : value.toLocaleString("zh-TW");
@@ -872,7 +872,7 @@ export default function Home() {
                       onClick={() => setRange(days)}
                       type="button"
                     >
-                      {days} 日
+                      {days === 730 ? "全期" : `${days} 日`}
                     </button>
                   ))}
                 </div>
