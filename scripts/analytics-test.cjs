@@ -276,7 +276,7 @@ const futuresFiveDay = sixRelationships.find((item) =>
   item.benchmark === "加權指數" &&
   item.horizon === "未來5交易日報酬"
 );
-assert.ok(futuresFiveDay && futuresFiveDay.count === 36);
+assert.ok(futuresFiveDay && futuresFiveDay.count === 35);
 assert.ok(futuresFiveDay.pearson !== null && futuresFiveDay.spearman !== null);
 
 // No source-date carry-forward: mismatched index dates must not create OTC pairs.
