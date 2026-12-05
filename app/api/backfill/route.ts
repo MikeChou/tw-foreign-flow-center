@@ -237,37 +237,43 @@ function fetchTaifexNet(html: string, iso: string): number {
   for (const htmlRow of rows) {
     const cells = (htmlRow.match(/<t[dh]\b[^>]*>[\s\S]*?<\/t[dh]>/gi) ?? []).map(htmlText);
     if (!cells.length) continue;
-
-    // Product codes are printed once per vertically merged block. Retain TX
-    // for the following Dealers / Investment Trust / FINI rows until the next
-    // contract code appears.
-    const contractCell = cells.find((cell) => cell === "TX" || otherContracts.has(cell));
+    const contractCell = cells.find((cell) =>
+      cell === "TX" || cell === "臺股期貨" || cell === "台股期貨" || otherContracts.has(cell)
+    );
     if (contractCell) currentContract = contractCell;
-
-    const finiIndex = cells.findIndex((cell) => cell.trim().toUpperCase() === "FINI");
-    if (finiIndex < 0 || currentContract !== "TX") continue;
-
-    // After the Item column, six pairs follow. The 11th number is net open
-    // interest volume (long OI, short OI, then net OI).
+    const finiIndex = cells.findIndex((cell) =>
+      ["FINI", "Foreign Investors", "外資及陸資", "外資"].includes(cell.trim())
+    );
+    if (finiIndex < 0 || !["TX", "臺股期貨", "台股期貨"].includes(currentContract)) continue;
     const netOpenInterest = number(cells[finiIndex + 11]);
     if (netOpenInterest !== null) return netOpenInterest;
   }
   const diagnosticRows = rows.map((htmlRow) =>
     (htmlRow.match(/<t[dh]\b[^>]*>[\s\S]*?<\/t[dh]>/gi) ?? []).map(htmlText)
-  ).filter((cells) => cells.some((cell) => /FINI|Foreign Investors|^TX$|^TE$|^MTX$/i.test(cell)));
-  throw new Error(`TAIFEX 指定日期找不到 TX／FINI 未平倉淨口數；date=${dateMatch?.[0] ?? "未辨識"}；trRows=${rows.length}；關鍵列=${JSON.stringify(diagnosticRows.slice(0, 8))}`);
+  ).filter((cells) => cells.some((cell) => /FINI|Foreign Investors|外資及陸資|^TX$|臺股期貨/i.test(cell)));
+  throw new Error(`TAIFEX 指定日期找不到 TX／FINI 未平倉淨口數；date=${dateMatch?.[0] ?? "未辨識"}；trRows=${rows.length}；關鍵列=${JSON.stringify(diagnosticRows.slice(0, 8))}；頁面=${visible.slice(0, 220)}`);
 }
 
 async function fetchFutures(iso: string): Promise<number> {
   const date = iso.replace(/-/g, "/");
-  const html = await requestText(`${TAIFEX_HISTORICAL}?queryDate=${encodeURIComponent(date)}`);
-  return fetchTaifexNet(html, iso);
-}
-
-function extractRows(raw: any, minFields: number): { fields: string[]; data: any[][] } | null {
-  const table = tableOf(raw, minFields);
-  if (table) return table;
-  return null;
+  const query = encodeURIComponent(date);
+  const urls = [
+    `https://www.taifex.com.tw/cht/3/futContractsDate?queryDate=${query}`,
+    `https://www.taifex.com.tw/enl/eng3/futContractsDate?queryDate=${query}`,
+  ];
+  let lastError: unknown = null;
+  for (const url of urls) {
+    try {
+      const html = await requestText(url, {
+        Referer: "https://www.taifex.com.tw/",
+        Origin: "https://www.taifex.com.tw",
+      });
+      return fetchTaifexNet(html, iso);
+    } catch (error: unknown) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("TAIFEX 歷史查詢失敗");
 }
 
 async function fetchBalance(iso: string, kind: "sbl" | "margin"): Promise<number | null> {
