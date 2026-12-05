@@ -27,6 +27,35 @@ function compactMarketSnapshot(market: any, includeRankings: boolean) {
   };
 }
 
+
+function compactCoreSnapshot(row: any, includeRankings: boolean) {
+  const payload = row.payload ?? {};
+  return {
+    trade_date: row.trade_date,
+    overall: row.overall,
+    score: row.score,
+    payload: {
+      score: payload.score,
+      overall: payload.overall,
+      foreignCashNetShares: payload.foreignCashNetShares,
+      otcForeignCashNetShares: payload.otcForeignCashNetShares,
+      combinedForeignCashNetShares: payload.combinedForeignCashNetShares,
+      futuresNetOi: payload.futuresNetOi,
+      securitiesLendingSellBalance: payload.securitiesLendingSellBalance,
+      marginShortBalance: payload.marginShortBalance,
+      marketIndex: payload.marketIndex,
+      foreignFlowBreadth: payload.foreignFlowBreadth ? { asOf: payload.foreignFlowBreadth.asOf } : undefined,
+      foreignSectorFlows: (payload.foreignSectorFlows ?? []).map((sector: any) => ({
+        market: sector.market, industry: sector.industry, stockCount: sector.stockCount,
+        netBuyCount: sector.netBuyCount, netSellCount: sector.netSellCount, netFlatCount: sector.netFlatCount,
+        netBuyRatio: sector.netBuyRatio, netShares: sector.netShares,
+        estimatedNetAmount: sector.estimatedNetAmount, pricedStockCount: sector.pricedStockCount,
+      })),
+      foreignMarketFlows: (payload.foreignMarketFlows ?? []).map((market: any) => compactMarketSnapshot(market, includeRankings)),
+    },
+  };
+}
+
 export async function GET() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SECRET_KEY;
@@ -54,32 +83,38 @@ export async function GET() {
   const rowsByDate = new Map<string, any>();
   const ascendingCore = [...(coreRows ?? [])].reverse();
   for (let i = 0; i < ascendingCore.length; i++) {
-    const row = ascendingCore[i], payload = row.payload ?? {};
+    const row = ascendingCore[i];
     const includeRankings = i >= Math.max(0, ascendingCore.length - 20);
-    rowsByDate.set(row.trade_date, {
-      trade_date: row.trade_date, overall: row.overall, score: row.score,
-      payload: {
-        score: payload.score, overall: payload.overall,
-        foreignCashNetShares: payload.foreignCashNetShares,
-        otcForeignCashNetShares: payload.otcForeignCashNetShares,
-        combinedForeignCashNetShares: payload.combinedForeignCashNetShares,
-        futuresNetOi: payload.futuresNetOi,
-        securitiesLendingSellBalance: payload.securitiesLendingSellBalance,
-        marginShortBalance: payload.marginShortBalance,
-        marketIndex: payload.marketIndex,
-        foreignFlowBreadth: payload.foreignFlowBreadth ? { asOf: payload.foreignFlowBreadth.asOf } : undefined,
-        foreignSectorFlows: (payload.foreignSectorFlows ?? []).map((sector: any) => ({
-          market: sector.market, industry: sector.industry, stockCount: sector.stockCount,
-          netBuyCount: sector.netBuyCount, netSellCount: sector.netSellCount, netFlatCount: sector.netFlatCount,
-          netBuyRatio: sector.netBuyRatio, netShares: sector.netShares,
-          estimatedNetAmount: sector.estimatedNetAmount, pricedStockCount: sector.pricedStockCount,
-        })),
-        foreignMarketFlows: (payload.foreignMarketFlows ?? []).map((market: any) => compactMarketSnapshot(market, includeRankings)),
-      },
-    });
+    rowsByDate.set(row.trade_date, compactCoreSnapshot(row, includeRankings));
   }
+  console.info("[history] Core snapshot query completed.", {
+    rowCount: coreRows?.length ?? 0,
+    dates: (coreRows ?? []).map((row: any) => row.trade_date),
+  });
 
   const independent = marketRows ?? [];
+
+  // Reconcile dates from independent market history against the core history
+  // table. This targeted fallback prevents a transient/inconsistent broad
+  // history read from downgrading a real core record to "unavailable".
+  const missingCoreDates = [...new Set(independent.map((row: any) => String(row.trade_date)))]
+    .filter((date) => !rowsByDate.has(date));
+  if (missingCoreDates.length > 0) {
+    const { data: recoveredCoreRows, error: recoveryError } = await supabase
+      .from("daily_snapshots")
+      .select("trade_date, overall, score, payload")
+      .in("trade_date", missingCoreDates);
+
+    console.info("[history] Targeted core snapshot reconciliation.", {
+      requestedDates: missingCoreDates,
+      recoveredDates: (recoveredCoreRows ?? []).map((row: any) => row.trade_date),
+      error: recoveryError?.message ?? null,
+    });
+
+    for (const row of recoveredCoreRows ?? []) {
+      rowsByDate.set(row.trade_date, compactCoreSnapshot(row, false));
+    }
+  }
   const rankedMarketDates = new Set<string>();
   const rankedCounts: Record<string, number> = { "上市": 0, "上櫃": 0 };
   for (const row of independent) {
