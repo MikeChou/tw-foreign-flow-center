@@ -1006,7 +1006,8 @@ export default function Home() {
             )}
 
             {!(indexHistorySuspect && trendKey === "marketIndex") ? (
-            validPoints.length < 2 ? (
+            <>
+            {validPoints.length < 2 ? (
               <div className="history-notice">
                 <strong>趨勢資料正在累積中</strong>
                 <span>
@@ -1020,9 +1021,12 @@ export default function Home() {
                   圖表比較的是連續已存檔快照，不保證每筆都是相鄰交易日。指標上升或下降代表數值變化，不應單獨視為買進或賣出訊號。
                 </span>
               </div>
+            )}
+            </>
             ) : null}
 
             {!(indexHistorySuspect && trendKey === "marketIndex") ? (
+            <>
             <div className="recent-heading">
               <h3>最近已存檔資料</h3>
               <span>顯示最新 10 筆；表格數值依目前選取指標切換</span>
@@ -1057,6 +1061,7 @@ export default function Home() {
               </table>
               {recentRows.length === 0 ? <div className="empty-chart">目前沒有歷史存檔。</div> : null}
             </div>
+            </>
             ) : null}
 
             {historyError ? <div className="error history-error">歷史資料讀取提醒：{historyError}</div> : null}
