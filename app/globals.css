@@ -616,3 +616,12 @@ small{color:#292d32!important;font-size:12px}
 .recurring-stock-list .persistence-row small{
   color:#000000!important;
 }
+
+
+/* Requested readability fix: alignment judgement and important limitations copy. */
+.alignment-box,
+.alignment-box * ,
+.relationship-warning,
+.relationship-warning * {
+  color: #000000 !important;
+}
