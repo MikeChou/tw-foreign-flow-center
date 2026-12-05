@@ -222,15 +222,21 @@ function parseTpexRows(raw: any, iso: string): Stock[] {
   }
   if (stocks.length) return stocks;
   const reportedDate = raw?.date ?? raw?.Date ?? raw?.tables?.[0]?.date;
-  if (reportedDate && !String(reportedDate).includes(rocDate(iso))) {
-    throw new Error(`TPEx 回傳日期不符：${reportedDate}`);
+  if (reportedDate) {
+    const value = String(reportedDate);
+    const acceptableDates = [iso, iso.replace(/-/g, "/"), rocDate(iso), rocDate(iso).replace(/\\//g, "")];
+    if (!acceptableDates.some((dateValue) => value.includes(dateValue))) {
+      throw new Error(`TPEx 回傳日期不符：${reportedDate}`);
+    }
   }
   if (String(raw?.stat ?? "").toLowerCase() === "ok" || Number(raw?.totalCount ?? 0) === 0) return [];
   throw new Error("TPEx dailyTrade 回傳格式或日期無法辨識");
 }
 
 async function fetchOtcCash(iso: string): Promise<{ stocks: Stock[]; total: number }> {
-  const date = encodeURIComponent(rocDate(iso));
+  // TPEx historical legacy endpoint expects Gregorian YYYY/MM/DD in the
+  // request, while dates inside returned rows may be displayed as ROC years.
+  const date = encodeURIComponent(iso.replace(/-/g, "/"));
   const url = `${TPEX_HISTORICAL}?type=Daily&sect=EW&date=${date}&id=&response=json`;
   const raw = await requestJson(url, { Referer: "https://www.tpex.org.tw/", Origin: "https://www.tpex.org.tw" });
   const stocks = parseTpexRows(raw, iso);
