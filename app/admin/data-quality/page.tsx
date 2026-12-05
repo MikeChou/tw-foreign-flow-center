@@ -1,0 +1,114 @@
+import { createClient } from "@supabase/supabase-js";
+import Link from "next/link";
+import { runHistoryAuditBatch, persistCurrentAudit } from "./actions";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+type Metric = { value?: number | null; asOf?: string | null };
+type Snapshot = { trade_date: string; payload: Record<string, Metric> | null };
+
+const indicators = [
+  ["foreignCashNetShares", "外資現貨買賣超（上市）"],
+  ["otcForeignCashNetShares", "外資現貨買賣超（上櫃）"],
+  ["combinedForeignCashNetShares", "外資現貨買賣超（上市＋上櫃）"],
+  ["futuresNetOi", "外資臺指期淨未平倉"],
+  ["securitiesLendingSellBalance", "借券賣出餘額"],
+  ["marginShortBalance", "融券餘額"],
+] as const;
+
+export default async function DataQualityPage({ searchParams }: { searchParams?: Record<string, string | string[] | undefined> }) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SECRET_KEY;
+  if (!url || !key) {
+    return <main style={{ padding: 32 }}><h1>資料品質監控中心</h1><p>伺服器資料庫設定尚未完成。</p></main>;
+  }
+
+  const db = createClient(url, key, { auth: { persistSession: false } });
+  const [{ data: core, error: coreError }, { data: markets, error: marketError },
+    { data: indices, error: indexError }] = await Promise.all([
+    db.from("daily_snapshots").select("trade_date,payload").order("trade_date", { ascending: true }),
+    db.from("market_daily_snapshots").select("market,trade_date,flow_status,quote_status"),
+    db.from("market_index_history").select("trade_date,taiex_close,otc_close,taiex_source_date,otc_source_date")
+      .order("trade_date", { ascending: true }),
+  ]);
+  const error = coreError || marketError || indexError;
+  if (error) {
+    return <main style={{ padding: 32 }}><h1>資料品質監控中心</h1><p role="alert">讀取失敗：{error.message}</p></main>;
+  }
+
+  const snapshots = (core ?? []) as Snapshot[];
+  const rows = markets ?? [];
+  const indexRows = indices ?? [];
+  const metricRows = indicators.map(([key, label]) => {
+    const available = snapshots.filter(row => {
+      const value = row.payload?.[key]?.value;
+      return typeof value === "number" && Number.isFinite(value) &&
+        row.payload?.[key]?.asOf === row.trade_date;
+    }).length;
+    return { key, label, available, unavailable: snapshots.length - available };
+  });
+  const marketRows = ["上市", "上櫃"].map(market => {
+    const subset = rows.filter(row => row.market === market);
+    return {
+      market, total: subset.length,
+      flowUnavailable: subset.filter(row => row.flow_status !== "available").length,
+      quoteUnavailable: subset.filter(row => row.quote_status !== "available").length,
+    };
+  });
+  const indexDateMismatch = indexRows.filter(row =>
+    (row.taiex_close != null && row.taiex_source_date !== row.trade_date) ||
+    (row.otc_close != null && row.otc_source_date !== row.trade_date)).length;
+  const fmt = (value: number) => value.toLocaleString("zh-TW");
+
+  return (
+    <main style={{ maxWidth: 1100, margin: "0 auto", padding: "32px 20px", fontFamily: "system-ui,sans-serif", color: "#172033" }}>
+      <header style={{ display: "flex", justifyContent: "space-between", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
+        <div><p style={{ color: "#64748b", marginBottom: 4 }}>台股外資籌碼監測中心</p><h1 style={{ margin: 0 }}>資料品質與可信度監控中心</h1></div>
+        <Link href="/" style={{ color: "#2563eb" }}>返回監測中心</Link>
+      </header>
+      <p style={{ color: "#64748b" }}>資料即時讀取；缺值不視為 0。頁面唯讀，不會修復或覆寫來源資料。</p>
+      <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))", gap: 12, margin: "24px 0" }}>
+        <article style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 16 }}><small>核心快照</small><h2>{fmt(snapshots.length)}</h2><p>{snapshots[0]?.trade_date ?? "—"} 至 {snapshots.at(-1)?.trade_date ?? "—"}</p></article>
+        <article style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 16 }}><small>指數歷史</small><h2>{fmt(indexRows.length)}</h2><p>來源日期錯配：{fmt(indexDateMismatch)}</p></article>
+        {marketRows.map(row => <article key={row.market} style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 16 }}><small>{row.market}快照</small><h2>{fmt(row.total)}</h2><p>籌碼不可用：{fmt(row.flowUnavailable)}</p><p>報價不可用：{fmt(row.quoteUnavailable)}</p></article>)}
+      </section>
+
+      <section style={{ border: "1px solid #cbd5e1", borderRadius: 12, padding: 16, margin: "24px 0" }}>
+        <h2 style={{ marginTop: 0 }}>歷史官方指數核對</h2>
+        <p>從 2023 年 12 月開始，每次最多執行六個月份；系統會保留續跑月份，不會修改歷史資料。</p>
+        {searchParams?.historyError && <p role="alert">核對失敗：{String(searchParams.historyError)}</p>}
+        {searchParams?.history && <p>最近一批：{String(searchParams.history)}，已處理 {String(searchParams.processed ?? "0")} 個月份。</p>}
+        {searchParams?.report && <p style={{ color: "#475569", fontSize: 13 }}>月份差異摘要（月份：結果：差異筆數）：{String(searchParams.report)}</p>}
+        {searchParams?.complete === "1" && <p>指定期間已全部核對完成。</p>}
+        <form action={runHistoryAuditBatch} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "end" }}>
+          <label>起始年<input name="year" type="number" min="2010" max="2100" defaultValue={String(searchParams?.year ?? "2023")} style={{ display: "block", padding: 8, width: 100 }} /></label>
+          <label>起始月<input name="month" type="number" min="1" max="12" defaultValue={String(searchParams?.month ?? "12")} style={{ display: "block", padding: 8, width: 80 }} /></label>
+          <label>結束年<input name="endYear" type="number" min="2010" max="2100" defaultValue={String(searchParams?.endYear ?? new Date().getUTCFullYear())} style={{ display: "block", padding: 8, width: 100 }} /></label>
+          <label>結束月<input name="endMonth" type="number" min="1" max="12" defaultValue={String(searchParams?.endMonth ?? new Date().getUTCMonth() + 1)} style={{ display: "block", padding: 8, width: 80 }} /></label>
+          <button type="submit" style={{ padding: "10px 16px", borderRadius: 8, border: 0, background: "#1d4ed8", color: "white" }}>執行下一批（最多六個月）</button>
+        </form>
+      </section>
+      <section style={{ border: "1px solid #cbd5e1", borderRadius: 12, padding: 16, margin: "24px 0" }}>
+        <h2 style={{ marginTop: 0 }}>異常追蹤</h2>
+        <p>執行唯讀稽核，並將目前發現的異常寫入追蹤表；不會修改任何來源快照。</p>
+        {searchParams?.persistError && <p role="alert">寫入失敗：{String(searchParams.persistError)}</p>}
+        {searchParams?.persisted !== undefined && <p>本次已寫入／更新 {String(searchParams.persisted)} 筆異常紀錄。</p>}
+        <form action={persistCurrentAudit}>
+          <button type="submit" style={{ padding: "10px 16px", borderRadius: 8, border: "1px solid #cbd5e1", background: "white" }}>執行品質稽核並記錄異常</button>
+        </form>
+      </section>
+      <h2>六項核心指標完整度</h2>
+      <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse" }}>
+        <thead><tr>{["指標","可用","不可用","覆蓋率"].map(x => <th key={x} style={{ textAlign: "left", padding: 12, borderBottom: "2px solid #cbd5e1" }}>{x}</th>)}</tr></thead>
+        <tbody>{metricRows.map(row => <tr key={row.key}>
+          <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{row.label}</td>
+          <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{fmt(row.available)}</td>
+          <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{fmt(row.unavailable)}</td>
+          <td style={{ padding: 12, borderBottom: "1px solid #e2e8f0" }}>{snapshots.length ? (row.available / snapshots.length * 100).toFixed(2) + "%" : "—"}</td>
+        </tr>)}</tbody>
+      </table></div>
+      <footer style={{ marginTop: 28, color: "#64748b", fontSize: 13 }}>管理頁面依 Vercel SSO 保護（all_except_custom_domains）；請使用受保護的 Vercel deployment 網址。此頁不輸出任何伺服器密鑰。</footer>
+    </main>
+  );
+}
