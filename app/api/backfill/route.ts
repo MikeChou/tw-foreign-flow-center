@@ -58,23 +58,53 @@ function signal(value: number | null): string {
 }
 
 async function requestJson(url: string, headers: Record<string, string> = {}, timeout = 14000): Promise<any> {
-  const response = await fetch(url, {
-    headers: { "User-Agent": UA, Accept: "application/json,text/plain,*/*", ...headers },
-    cache: "no-store",
-    signal: AbortSignal.timeout(timeout),
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.json();
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetch(url, {
+        headers: { "User-Agent": UA, Accept: "application/json,text/plain,*/*", ...headers },
+        cache: "no-store",
+        signal: AbortSignal.timeout(timeout),
+      });
+      if (!response.ok) {
+        const error = new Error(`HTTP ${response.status}`);
+        if (response.status < 500 && response.status !== 429) throw error;
+        lastError = error;
+      } else {
+        return await response.json();
+      }
+    } catch (error: unknown) {
+      if (error instanceof Error && /^HTTP 4(?!29)/.test(error.message)) throw error;
+      lastError = error;
+    }
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+  }
+  throw lastError instanceof Error ? lastError : new Error("JSON 來源連線失敗");
 }
 
 async function requestText(url: string, headers: Record<string, string> = {}, timeout = 14000): Promise<string> {
-  const response = await fetch(url, {
-    headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml,*/*", ...headers },
-    cache: "no-store",
-    signal: AbortSignal.timeout(timeout),
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response.text();
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetch(url, {
+        headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml,*/*", ...headers },
+        cache: "no-store",
+        signal: AbortSignal.timeout(timeout),
+      });
+      if (!response.ok) {
+        const error = new Error(`HTTP ${response.status}`);
+        if (response.status < 500 && response.status !== 429) throw error;
+        lastError = error;
+      } else {
+        return await response.text();
+      }
+    } catch (error: unknown) {
+      if (error instanceof Error && /^HTTP 4(?!29)/.test(error.message)) throw error;
+      lastError = error;
+    }
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+  }
+  throw lastError instanceof Error ? lastError : new Error("HTML 來源連線失敗");
 }
 
 function tableOf(raw: any, minFields = 1): { fields: string[]; data: any[][] } | null {
@@ -306,10 +336,17 @@ async function fetchIndex(iso: string): Promise<number | null> {
 }
 
 async function fetchIndustryMap(): Promise<{ listed: Map<string, string>; otc: Map<string, string> }> {
-  const [listedRaw, otcRaw] = await Promise.all([
+  // Industry labels are optional enrichment. A temporary outage of one
+  // company-profile feed must never abort the actual dated flow backfill.
+  const [listedResult, otcResult] = await Promise.allSettled([
     requestJson(TWSE_PROFILE),
     requestJson(TPEX_PROFILE, { Referer: "https://www.tpex.org.tw/", Origin: "https://www.tpex.org.tw" }),
   ]);
+  const listedRaw = listedResult.status === "fulfilled" ? listedResult.value : [];
+  const otcRaw = otcResult.status === "fulfilled" ? otcResult.value : [];
+  if (listedResult.status === "rejected") console.warn("[backfill] TWSE industry profile unavailable; using 未分類.", String(listedResult.reason));
+  if (otcResult.status === "rejected") console.warn("[backfill] TPEx industry profile unavailable; using 未分類.", String(otcResult.reason));
+
   const listed = new Map<string, string>();
   const otc = new Map<string, string>();
   if (Array.isArray(listedRaw)) {
