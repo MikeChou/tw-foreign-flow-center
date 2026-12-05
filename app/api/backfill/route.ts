@@ -225,17 +225,17 @@ function htmlText(value: string): string {
 
 function fetchTaifexNet(html: string, iso: string): number {
   const visible = htmlText(html);
-  const dateMatch = visible.match(/Date:\\s*(\\d{4})\\/(\\d{1,2})\\/(\\d{1,2})/i);
+  const dateMatch = visible.match(/Date:\s*(\d{4})\/(\d{1,2})\/(\d{1,2})/i);
   if (dateMatch) {
     const returnedDate = `${dateMatch[1]}-${String(Number(dateMatch[2])).padStart(2, "0")}-${String(Number(dateMatch[3])).padStart(2, "0")}`;
     if (returnedDate !== iso) throw new Error(`TAIFEX 回傳日期不符：${returnedDate}`);
   }
 
-  const rows = html.match(/<tr\\b[^>]*>[\\s\\S]*?<\\/tr>/gi) ?? [];
+  const rows = html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) ?? [];
   let currentContract = "";
   const otherContracts = new Set(["TE", "TF", "MTX", "TMF", "STF", "TXO", "TFO", "ZEF", "ZFF", "ETF", "GTF", "XIF", "G2F", "M1F", "E4F", "BTF", "SOF", "SHF", "TJF", "SPF", "UNF", "UDF", "SXF", "F1F"]);
   for (const htmlRow of rows) {
-    const cells = (htmlRow.match(/<t[dh]\\b[^>]*>[\\s\\S]*?<\\/t[dh]>/gi) ?? []).map(htmlText);
+    const cells = (htmlRow.match(/<t[dh]\b[^>]*>[\s\S]*?<\/t[dh]>/gi) ?? []).map(htmlText);
     if (!cells.length) continue;
 
     // Product codes are printed once per vertically merged block. Retain TX
