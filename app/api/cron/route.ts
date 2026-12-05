@@ -122,6 +122,41 @@ export async function GET(req: NextRequest) {
       }, { status: marketArchiveErrors.length ? 207 : 200 });
     }
 
+    // Quality gate: never archive a finite core indicator against a different
+    // source date. Unavailable values remain null and are reported as warnings
+    // by the audit endpoint; they are never silently converted to zero.
+    const coreIndicators = [
+      "foreignCashNetShares",
+      "otcForeignCashNetShares",
+      "combinedForeignCashNetShares",
+      "futuresNetOi",
+      "securitiesLendingSellBalance",
+      "marginShortBalance",
+    ] as const;
+    const qualityGateErrors = coreIndicators.flatMap((field) => {
+      const metric = snap[field];
+      if (metric.value === null || metric.value === undefined) return [];
+      if (!Number.isFinite(metric.value) || metric.asOf !== snap.tradeDate) {
+        return [{
+          indicator: field,
+          value: metric.value,
+          sourceDate: metric.asOf ?? null,
+          expectedDate: snap.tradeDate,
+          reason: !Number.isFinite(metric.value) ? "non_finite_value" : "source_date_mismatch",
+        }];
+      }
+      return [];
+    });
+    if (qualityGateErrors.length) {
+      return NextResponse.json({
+        ok: false,
+        coreSaved: false,
+        qualityGate: { status: "blocked", errors: qualityGateErrors },
+        reason: "核心指標數值或來源日期未通過品質閘門；保留既有核心快照，不寫入本次資料。",
+        marketArchives, marketArchiveErrors, indexArchives,
+      }, { status: 207 });
+    }
+
     const { data: existing, error: coreReadError } = await supabase
       .from("daily_snapshots").select("payload")
       .eq("trade_date", snap.tradeDate).maybeSingle();
