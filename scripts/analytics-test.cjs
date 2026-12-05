@@ -295,3 +295,74 @@ assert.ok(
   mismatchedRelationships.filter((item) => item.benchmark === "櫃買指數").every((item) => item.count === 0),
   "OTC index values on nonmatching dates must not be substituted or forward-filled",
 );
+
+// An official index date without a core snapshot must remain in the index
+// session sequence. Otherwise next-session returns jump over that date and
+// a five-session horizon can be shortened by one actual trading session.
+const indexOnlySessionHistory = [
+  { trade_date: "2026-12-01", overall: "unavailable", score: null, indexAnchorOnly: true, payload: {
+    marketIndex: { value: 100, asOf: "2026-12-01" },
+    otcMarketIndex: { value: 200, asOf: "2026-12-01" },
+  }},
+  { trade_date: "2026-12-02", overall: "neutral", score: 50, payload: {
+    foreignCashNetShares: { value: 1, asOf: "2026-12-02" },
+    marketIndex: { value: 110, asOf: "2026-12-02" },
+    otcMarketIndex: { value: 220, asOf: "2026-12-02" },
+  }},
+  { trade_date: "2026-12-03", overall: "neutral", score: 50, payload: {
+    foreignCashNetShares: { value: 2, asOf: "2026-12-03" },
+    marketIndex: { value: 120, asOf: "2026-12-03" },
+    otcMarketIndex: { value: 240, asOf: "2026-12-03" },
+  }},
+  // This is an official trading day with index data but intentionally no
+  // core snapshot and no investor-flow observations.
+  { trade_date: "2026-12-04", overall: "unavailable", score: null, indexAnchorOnly: true, payload: {
+    marketIndex: { value: 160, asOf: "2026-12-04" },
+    otcMarketIndex: { value: 280, asOf: "2026-12-04" },
+  }},
+  { trade_date: "2026-12-07", overall: "neutral", score: 50, payload: {
+    foreignCashNetShares: { value: 3, asOf: "2026-12-07" },
+    marketIndex: { value: 170, asOf: "2026-12-07" },
+    otcMarketIndex: { value: 290, asOf: "2026-12-07" },
+  }},
+  { trade_date: "2026-12-08", overall: "neutral", score: 50, payload: {
+    foreignCashNetShares: { value: 4, asOf: "2026-12-08" },
+    marketIndex: { value: 180, asOf: "2026-12-08" },
+    otcMarketIndex: { value: 300, asOf: "2026-12-08" },
+  }},
+  { trade_date: "2026-12-09", overall: "neutral", score: 50, payload: {
+    foreignCashNetShares: { value: 5, asOf: "2026-12-09" },
+    marketIndex: { value: 190, asOf: "2026-12-09" },
+    otcMarketIndex: { value: 310, asOf: "2026-12-09" },
+  }},
+  { trade_date: "2026-12-10", overall: "neutral", score: 50, payload: {
+    foreignCashNetShares: { value: 6, asOf: "2026-12-10" },
+    marketIndex: { value: 200, asOf: "2026-12-10" },
+    otcMarketIndex: { value: 320, asOf: "2026-12-10" },
+  }},
+];
+const indexOnlySessionResults = analyzeSixIndicatorIndexRelationships(indexOnlySessionHistory, 2);
+const listedCashNextSession = indexOnlySessionResults.find((item) =>
+  item.indicator === "外資現貨買賣超（上市）" &&
+  item.benchmark === "加權指數" &&
+  item.horizon === "下一交易日報酬"
+);
+assert.ok(listedCashNextSession);
+assert.equal(listedCashNextSession.count, 5);
+assert.ok(
+  Math.abs(listedCashNextSession.pearson - (-0.4621792595018029)) < 1e-9,
+  "next-session return must use the official index-only date instead of skipping it",
+);
+const listedCashFiveSession = indexOnlySessionResults.find((item) =>
+  item.indicator === "外資現貨買賣超（上市）" &&
+  item.benchmark === "加權指數" &&
+  item.horizon === "未來5交易日報酬"
+);
+assert.ok(listedCashFiveSession);
+assert.equal(
+  listedCashFiveSession.count,
+  2,
+  "the index-only session must count toward the five-session return horizon",
+);
+
+console.log("PASS: index-only official sessions remain in next-session and five-session return alignment");
