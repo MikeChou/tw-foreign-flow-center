@@ -25,7 +25,12 @@ let tpexMissingQuoteCode = null;
 let tpexInvalidQuoteCode = null;
 
 function response(body) {
-  return { ok: true, status: 200, json: async () => body };
+  return {
+    ok: true,
+    status: 200,
+    json: async () => body,
+    text: async () => typeof body === "string" ? body : JSON.stringify(body),
+  };
 }
 function failure(status) {
   return { ok: false, status, json: async () => ({ error: `HTTP ${status}` }) };
