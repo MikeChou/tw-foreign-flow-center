@@ -21,6 +21,9 @@ Repository：MikeChou/tw-foreign-flow-center
 - `/api/dashboard`：讀取新鮮且符合 schema 的核心快照，否則回退官方即時來源。
 - `/api/admin/data-quality`：CRON_SECRET 保護的唯讀品質稽核 API，檢查六項核心指標、來源日期、上市／上櫃快照覆蓋及官方指數日期。
 - `/api/admin/index-audit?year=YYYY&month=MM`：CRON_SECRET 保護的唯讀月度官方指數核對器，比對 TWSE、TPEx 日期、收盤值與來源日期；不寫入資料。
+- `/api/admin/index-audit-range?year=2023&month=12&endYear=YYYY&endMonth=MM&limit=6`：CRON_SECRET 保護的分批歷史核對器，每次最多六個月，回傳 `nextCursor` 供續跑；唯讀、不覆寫資料。
+- `/api/admin/data-quality` GET：唯讀品質稽核；POST：將本次稽核異常 upsert 至 `data_quality_issues`，不覆寫來源快照，並保留既有處理狀態。
+- `/admin/data-quality`：伺服器端唯讀品質總覽頁，直接讀取資料庫，不把服務密鑰送至瀏覽器。Vercel 專案目前啟用 SSO protection `all_except_custom_domains`，管理頁應使用受保護的 Vercel deployment URL。
 - `/api/admin/backfill-indices`：舊補檔入口已退役（HTTP 410），避免誤用舊批次寫入流程。
 - `lib/market-index.ts`：TWSE `MI_5MINS_HIST` 與 TPEx `indexInfo/inx` 月資料解析器，輸出 `{date, close}`；每日 Cron 已分別更新兩個市場最新官方指數，保留另一市場既有值。
 - `lib/analysis.ts`：六指標 × 雙指數 × 三個 horizon 共 36 組分析；每組輸出 Pearson 與 Spearman。獨立 fixture 已檢查樣本數、係數範圍、日期錯配及 index-only sessions。
@@ -52,10 +55,10 @@ Repository：MikeChou/tw-foreign-flow-center
 ## 6. 交付順序
 
 - DQ-1：現有功能盤點、品質規則、資料庫狀態與歷史稽核基準。
-- DQ-2：唯讀月度歷史稽核器已建立；全期間 2023-12 起逐月執行及差異報告仍待實際跑批。
-- DQ-3：Cron 核心快照品質閘門已加入；異常追蹤表 migration 已建立，尚未套用正式資料庫，持久化寫入流程仍待完成。
-- DQ-4：六指標相關性／報酬 horizon 獨立 fixture 已建立，CI 驗證中。
-- DQ-5：唯讀品質 API 已建立；管理總覽介面因目前專案尚無登入／RBAC，不得以公開頁面暴露管理資料或 CRON_SECRET，待建立安全管理身分驗證後接入。
+- DQ-2：單月與分批歷史核對 API 均已建立；2023-12 起全期間逐月跑批仍待透過受保護的執行環境實際觸發並保存報告。
+- DQ-3：Cron 核心快照品質閘門已加入；異常追蹤表 migration 與 POST upsert 寫入流程已建立，正式 DB migration 尚未套用，因此寫入尚未驗證。
+- DQ-4：六指標相關性／報酬 horizon 獨立 fixture 已建立；需以最新 CI 確認完整 build。
+- DQ-5：唯讀品質 API 與伺服器端總覽頁已建立；Vercel 專案 SSO protection 已啟用，尚待以受保護的登入工作階段實際驗收頁面。
 - DQ-6：整合測試、Preview 驗收、Production 發布（需另行核准）。
 
 ## 7. 安全與發布原則
@@ -68,8 +71,8 @@ Repository：MikeChou/tw-foreign-flow-center
 
 ## 8. 首批已知待查項目
 
-- 逐月執行 2023-12 至最新月份的官方指數核對；目前只建立單月核對 API，尚未完成全期間跑批。
-- 對正式資料庫套用異常追蹤 migration 前，先完成 Preview 驗證與寫入流程審查；目前未套用。
+- 逐月執行 2023-12 至最新月份的官方指數核對；分批 API 已建立，但全期間報告尚未實際執行。
+- 對正式資料庫套用異常追蹤 migration 前，需確認使用者核准；目前未套用，POST 寫入 API 尚無法完成資料庫驗證。
+- 以受保護的 Vercel SSO 工作階段驗收 `/admin/data-quality` 與 API；本輪外部請求工具無法穿透 Preview SSO，因此尚未宣稱端到端驗收。
 - 釐清 2023-12-26 融券資料 unavailable 的官方來源狀況；缺值持續保留，不視為 0。
-- 管理總覽 UI 需先補上正式登入／RBAC；目前未建立未受保護的管理介面。
-- 五交易日報酬以訊號日後第 5 個指數觀測值計算；程式已用 index-only sessions 保留交易日序列，獨立測試檢查五日樣本起點。
+- 五交易日報酬以訊號日後第 5 個指數觀測值計算；獨立測試已涵蓋該定義。
