@@ -1081,15 +1081,32 @@ async function latestMargin(): Promise<{value:number|null;date:string|null;unit:
 async function latestMarketIndex(): Promise<{value:number|null;date:string|null;note:string}> {
   try {
     for (let back=0; back<7; back++) {
-      const date = taipeiYmd(back);
-      const j = await getJson(`https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK?response=json&date=${date}`);
+      const requestedDate = taipeiYmd(back);
+      const j = await getJson(`https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK?response=json&date=${requestedDate}`);
       const fields: string[] = j.fields ?? [];
       const rows: any[][] = j.data ?? [];
-      const ix = fields.findIndex(x=>x.includes("發行量加權股價指數"));
-      if (ix < 0 || !rows.length) continue;
-      return { value:n(rows[0][ix]), date:normalizeDate(j.date ?? date), note:"證交所集中市場發行量加權股價指數收盤值；僅代表上市市場大盤。" };
+      const dateIx = fields.findIndex((field) => field.includes("日期"));
+      const indexIx = fields.findIndex((field) => field.includes("發行量加權股價指數"));
+      if ([dateIx, indexIx].some((index) => index < 0) || !rows.length) continue;
+
+      // FMTQIK returns the daily rows for the requested month, not a single-day row.
+      // Never take rows[0]: it is usually the first trading day of that month.
+      // Match the actual row date to the requested trading date before saving.
+      const row = rows.find((candidate: any[]) =>
+        Array.isArray(candidate) && normalizeDate(candidate[dateIx]) === normalizeDate(requestedDate)
+      );
+      if (!row) continue;
+
+      const asOf = normalizeDate(row[dateIx]);
+      const value = n(row[indexIx]);
+      if (!asOf || value === null) continue;
+      return {
+        value,
+        date: asOf,
+        note: "證交所集中市場發行量加權股價指數收盤值；已依 FMTQIK 每月資料中的實際交易日期配對；僅代表上市市場大盤。",
+      };
     }
-    throw new Error("最近七日未取得指數資料");
+    throw new Error("最近七日未取得可與查詢日期精確配對的指數資料");
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : "未知錯誤";
     return { value:null, date:null, note:`大盤指數暫不可用：${message}` };

@@ -73,7 +73,17 @@ async function mockFetch(input) {
   }
 
   if (url.pathname.endsWith("/FMTQIK")) {
-    return response({ date, fields: ["日期", "發行量加權股價指數"], data: [[date, "28,000.00"]] });
+    const rocPrefix = currentRocDate.slice(0, 3);
+    const month = currentRocDate.slice(3, 5);
+    const day = currentRocDate.slice(5, 7);
+    return response({
+      date,
+      fields: ["日期", "成交股數", "成交金額", "成交筆數", "發行量加權股價指數", "漲跌點數"],
+      data: [
+        [`${rocPrefix}/${month}/01`, "1,000", "10,000", "100", "27,500.00", "-50.00"],
+        [`${rocPrefix}/${month}/${day}`, "2,000", "20,000", "200", "28,000.00", "100.00"],
+      ],
+    });
   }
 
   if (url.pathname.endsWith("/t187ap03_L")) {
@@ -385,6 +395,7 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(matching.marginShortBalance.value, 300);
   assert.equal(matching.marginShortBalance.unit, "張");
   assert.equal(matching.marketIndex.value, 28000);
+  assert.equal(matching.marketIndex.asOf, expectedDate, "market index date must come from the matching FMTQIK row");
   assert.equal(matching.score, 50);
   assert.equal(matching.overall, "neutral");
 
