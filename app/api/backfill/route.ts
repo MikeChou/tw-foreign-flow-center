@@ -276,6 +276,10 @@ async function fetchFutures(iso: string): Promise<number> {
   throw lastError instanceof Error ? lastError : new Error("TAIFEX 歷史查詢失敗");
 }
 
+function extractRows(raw: any, minFields: number): { fields: string[]; data: any[][] } | null {
+  return tableOf(raw, minFields);
+}
+
 async function fetchBalance(iso: string, kind: "sbl" | "margin"): Promise<number | null> {
   const ymd = iso.replace(/-/g, "");
   const url = kind === "sbl"
