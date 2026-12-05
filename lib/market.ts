@@ -932,16 +932,111 @@ async function enrichForeignMarkets(
   };
 }
 
+function parseCsvRows(input: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+
+  for (let i = 0; i < input.length; i++) {
+    const char = input[i];
+    if (char === '"') {
+      if (quoted && input[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (char === "," && !quoted) {
+      row.push(field);
+      field = "";
+    } else if ((char === "\n" || char === "\r") && !quoted) {
+      if (char === "\r" && input[i + 1] === "\n") i++;
+      row.push(field);
+      if (row.some((cell) => cell.trim() !== "")) rows.push(row);
+      row = [];
+      field = "";
+    } else {
+      field += char;
+    }
+  }
+
+  if (field !== "" || row.length > 0) {
+    row.push(field);
+    if (row.some((cell) => cell.trim() !== "")) rows.push(row);
+  }
+  return rows;
+}
+
 async function latestTaifex(): Promise<{value:number|null;date:string|null;note:string}> {
   try {
-    const rows = await getJson(TAIFEX_FUTURES);
-    if (!Array.isArray(rows)) throw new Error("資料格式非陣列");
-    const row = rows.find((r:any)=>r.ContractCode==="臺股期貨" && r.Item==="外資及陸資");
-    if (!row) throw new Error("找不到外資及陸資／臺股期貨資料列");
-    const value = n(row["OpenInterest(Net)"]);
-    const date = normalizeDate(row.Date);
-    return {value,date,note:"臺股期貨契約之外資及陸資未平倉淨額（多單減空單）；負數為淨空。不是所有期貨商品的合計。"};
-  } catch (e:any) { return {value:null,date:null,note:`期交所資料暫不可用：${e?.message ?? "未知錯誤"}`} }
+    const response = await fetch(TAIFEX_FUTURES, {
+      headers,
+      cache: "no-store",
+      signal: AbortSignal.timeout(18000),
+    });
+    if (!response.ok) throw new Error(`來源回應 ${response.status}`);
+
+    // TAIFEX's current endpoint may return CSV (Chinese column headings)
+    // instead of the JSON object shape used by the earlier integration.
+    const body = (await response.text()).replace(/^\uFEFF/, "").trim();
+    if (!body) throw new Error("期交所資料為空");
+
+    let value: number | null = null;
+    let date: string | null = null;
+
+    if (body.startsWith("[") || body.startsWith("{")) {
+      const parsed = JSON.parse(body);
+      const rows = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.data)
+          ? parsed.data
+          : [];
+      const row = rows.find((item: any) =>
+        (item?.ContractCode === "臺股期貨" || item?.ContractCode === "台股期貨")
+        && item?.Item === "外資及陸資"
+      );
+      if (!row) throw new Error("JSON 資料中找不到外資及陸資／臺股期貨資料列");
+      value = n(row["OpenInterest(Net)"]);
+      date = normalizeDate(row.Date);
+    } else {
+      const csvRows = parseCsvRows(body);
+      if (csvRows.length < 2) throw new Error("CSV 資料不足，找不到資料列");
+
+      const columns = csvRows[0].map((column) => column.replace(/^\uFEFF/, "").trim());
+      const indexOf = (predicate: (column: string) => boolean) => columns.findIndex(predicate);
+      const dateIx = indexOf((column) => column === "日期" || column.toLowerCase() === "date");
+      const contractIx = indexOf((column) => column === "商品名稱" || column.toLowerCase() === "contractcode");
+      const itemIx = indexOf((column) => column === "身份別" || column === "身份" || column.toLowerCase() === "item");
+      const oiNetIx = indexOf((column) =>
+        column.includes("未平倉口數淨額") || column.toLowerCase() === "openinterest(net)"
+      );
+
+      if ([dateIx, contractIx, itemIx, oiNetIx].some((index) => index < 0)) {
+        throw new Error(`CSV 欄位無法辨識：${columns.slice(0, 6).join("、")}`);
+      }
+
+      const row = csvRows.slice(1).find((cells) => {
+        const contract = String(cells[contractIx] ?? "").replace(/\s+/g, "");
+        const item = String(cells[itemIx] ?? "").replace(/\s+/g, "");
+        return (contract === "臺股期貨" || contract === "台股期貨") && item === "外資及陸資";
+      });
+      if (!row) throw new Error("CSV 資料中找不到外資及陸資／臺股期貨資料列");
+
+      value = n(row[oiNetIx]);
+      date = normalizeDate(row[dateIx]);
+    }
+
+    if (value === null) throw new Error("台指期外資未平倉淨額無法解析");
+    if (!date) throw new Error("期交所資料日期無法辨識");
+    return {
+      value,
+      date,
+      note:"臺股期貨契約之外資及陸資未平倉淨額（多單減空單）；負數為淨空。不是所有期貨商品的合計。",
+    };
+  } catch (e:any) {
+    return {value:null,date:null,note:`期交所資料暫不可用：${e?.message ?? "未知錯誤"}`};
+  }
 }
 async function latestSbl(): Promise<{value:number|null;date:string|null;unit:string;note:string}> {
   // TWT93U includes both margin-short and securities-lending columns.

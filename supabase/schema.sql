@@ -9,20 +9,11 @@ create table if not exists public.daily_snapshots (
 
 alter table public.daily_snapshots enable row level security;
 
--- Public read-only dashboard: visitors can read snapshots, but cannot write.
 drop policy if exists "Public can read daily snapshots" on public.daily_snapshots;
 create policy "Public can read daily snapshots"
 on public.daily_snapshots for select
 to anon, authenticated
 using (true);
-
--- No INSERT/UPDATE/DELETE policy for anon or authenticated.
--- The scheduled server job writes with SUPABASE_SERVICE_ROLE_KEY only.
-
--- Explicit API privileges: public visitors can read only; scheduled server writes
--- with the service_role key (which bypasses RLS).
-grant select on public.daily_snapshots to anon, authenticated;
-revoke insert, update, delete, truncate, references, trigger on public.daily_snapshots from anon, authenticated;
 
 
 -- Independent listed / OTC market-date history. A source outage in one market
@@ -49,6 +40,24 @@ on public.market_daily_snapshots for select
 to anon, authenticated
 using (true);
 
-grant select on public.market_daily_snapshots to anon, authenticated;
-revoke insert, update, delete, truncate, references, trigger
-  on public.market_daily_snapshots from anon, authenticated;
+
+-- Least-privilege API grants:
+-- Public dashboard visitors may read only; the scheduled server job uses
+-- SUPABASE_SECRET_KEY on the server and requires SELECT for same-date checks,
+-- plus INSERT/UPDATE for idempotent upserts. No role receives DELETE here.
+grant usage on schema public to anon, authenticated, service_role;
+
+revoke all privileges on table
+  public.daily_snapshots,
+  public.market_daily_snapshots
+from public, anon, authenticated, service_role;
+
+grant select on table
+  public.daily_snapshots,
+  public.market_daily_snapshots
+to anon, authenticated;
+
+grant select, insert, update on table
+  public.daily_snapshots,
+  public.market_daily_snapshots
+to service_role;
