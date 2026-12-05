@@ -249,3 +249,78 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: message }, { status: 502, headers: { "Cache-Control": "no-store" } });
   }
 }
+
+
+/** Persist the current read-only audit findings into the issue lifecycle ledger. */
+export async function POST(req: NextRequest) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.SUPABASE_SECRET_KEY;
+  if (!url || !key) return NextResponse.json({ error: "Supabase server configuration is missing." }, { status: 503 });
+
+  try {
+    const auditResponse = await GET(req);
+    if (!auditResponse.ok) {
+      const body = await auditResponse.json();
+      return NextResponse.json({ error: "Audit failed; no issues were persisted.", audit: body },
+        { status: auditResponse.status });
+    }
+    const audit = await auditResponse.json();
+    const findings = Array.isArray(audit.issues) ? audit.issues as Array<Record<string, unknown>> : [];
+    const { createHash } = await import("node:crypto");
+    const now = new Date().toISOString();
+    const rows = findings.map((issue) => {
+      const identity = [
+        issue.code ?? "UNKNOWN",
+        issue.date ?? "",
+        issue.indicator ?? "",
+        issue.market ?? "",
+        issue.field ?? "",
+        issue.sourceDate ?? "",
+      ].join("|");
+      const issueKey = createHash("sha256").update(identity).digest("hex");
+      return {
+        issue_key: issueKey,
+        code: String(issue.code ?? "UNKNOWN"),
+        severity: ["info", "warning", "error", "critical"].includes(String(issue.severity))
+          ? issue.severity : "warning",
+        source: "data-quality-audit",
+        market: issue.market ?? null,
+        indicator: issue.indicator ?? null,
+        trade_date: issue.date ?? null,
+        original_value: issue.value === undefined ? null : issue.value,
+        evidence: issue,
+        detail: typeof issue.detail === "string" ? issue.detail : null,
+        last_seen_at: now,
+      };
+    });
+    const client = createClient(url, key, { auth: { persistSession: false } });
+    if (rows.length) {
+      const { error } = await client.from("data_quality_issues")
+        .upsert(rows, { onConflict: "issue_key", ignoreDuplicates: false });
+      if (error) {
+        console.error("[data-quality] Issue persistence failed.", { message: error.message });
+        return NextResponse.json({
+          error: "異常追蹤資料表尚未就緒或寫入失敗；來源資料未被修改。",
+          code: error.code ?? null,
+        }, { status: 503 });
+      }
+    }
+    return NextResponse.json({
+      status: "persisted",
+      auditStatus: audit.status,
+      observedIssues: findings.length,
+      persistedIssues: rows.length,
+      truncated: audit.issueCount?.truncated ?? false,
+      generatedAt: now,
+      note: "只新增／更新異常追蹤紀錄，不修改任何來源快照；既有處理狀態不由此流程覆寫。",
+    }, { headers: { "Cache-Control": "no-store" } });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "異常追蹤寫入失敗";
+    console.error("[data-quality] Issue persistence failed.", { message });
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
