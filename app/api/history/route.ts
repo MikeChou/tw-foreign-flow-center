@@ -36,6 +36,7 @@ function compactCoreSnapshot(row: any, includeRankings: boolean) {
     score: row.score,
     payload: {
       score: payload.score,
+      scoreModelVersion: payload.scoreModelVersion,
       overall: payload.overall,
       foreignCashNetShares: payload.foreignCashNetShares,
       otcForeignCashNetShares: payload.otcForeignCashNetShares,

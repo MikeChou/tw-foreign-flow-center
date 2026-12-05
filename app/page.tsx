@@ -52,6 +52,7 @@ type HistoryMarketFlow = {
 
 type HistoryPayload = {
   score?: number | null;
+  scoreModelVersion?: string;
   overall?: string;
   foreignCashNetShares?: HistoryMetric;
   otcForeignCashNetShares?: HistoryMetric;
@@ -90,6 +91,7 @@ type DashboardData = {
   foreignSectorFlows?: ForeignSectorFlow[];
   overall: string;
   score: number | null;
+  scoreModelVersion: string;
   reasons: string[];
   cautions: string[];
   sources: { label: string; url: string }[];
@@ -122,7 +124,7 @@ const TREND_OPTIONS: TrendOption[] = [
     unit: "分",
     divisor: 1,
     digits: 0,
-    description: "0–100 分的初版方向指標；不是漲跌機率。",
+    description: "新版三市場等權方向分數；上市現貨、上櫃現貨與台指期各占 1/3，舊版歷史分數不混合比較。",
     color: "#72aaff",
   },
   {
@@ -209,7 +211,11 @@ function formatDate(value: string | null | undefined) {
 }
 
 function rawTrendValue(row: HistoryRow, key: TrendKey): number | null {
-  if (key === "score") return row.score ?? row.payload?.score ?? null;
+  if (key === "score") {
+    return row.payload?.scoreModelVersion === "three-market-equal-v1"
+      ? row.score ?? row.payload.score ?? null
+      : null;
+  }
   const metric = row.payload?.[key];
   return metric?.value ?? null;
 }
@@ -381,7 +387,10 @@ export default function Home() {
       : null;
 
   const recentRows = [...visibleRows].reverse().slice(0, 10);
-  const directionCounts = countRecentDirections(history, 7);
+  const directionCounts = countRecentDirections(
+    history.filter((row) => row.payload?.scoreModelVersion === "three-market-equal-v1"),
+    7,
+  );
   const cashFuturesAlignment = analyzeCashFuturesAlignment(
     data?.foreignCashNetShares.value ?? null,
     data?.futuresNetOi.value ?? null,
@@ -430,6 +439,14 @@ export default function Home() {
     data?.foreignCashNetShares.asOf && data?.futuresNetOi.asOf &&
     data.foreignCashNetShares.asOf === data.futuresNetOi.asOf
   );
+  const scoreDatesAligned = Boolean(
+    data?.foreignCashNetShares.asOf && data?.otcForeignCashNetShares.asOf && data?.futuresNetOi.asOf &&
+    data.foreignCashNetShares.asOf === data.otcForeignCashNetShares.asOf &&
+    data.foreignCashNetShares.asOf === data.futuresNetOi.asOf
+  );
+  const scoreStatusLabel = !scoreDatesAligned
+    ? "資料日期未對齊"
+    : data?.score === null ? "資料不足" : LABELS[data?.overall ?? "unavailable"] ?? "資料不足";
   const crossMarketDatesAligned = Boolean(
     listedMarket?.asOf && otcMarket?.asOf && listedMarket.asOf === otcMarket.asOf
   );
@@ -478,11 +495,13 @@ export default function Home() {
               <div>
                 <div className="eyebrow">DAILY MARKET BRIEF</div>
                 <h2>今日市場快報</h2>
-                <p>核心觀察以上市現貨與台指期為準｜資料日：{data.tradeDate ?? data.foreignCashNetShares.asOf ?? "尚未確認"}</p>
+                <p>三項籌碼等權評分｜上市現貨、上櫃現貨、台指期各占 1/3｜{scoreDatesAligned ? `共同資料日：${data.foreignCashNetShares.asOf}` : `日期待對齊：上市 ${data.foreignCashNetShares.asOf ?? "未取得"}／上櫃 ${data.otcForeignCashNetShares.asOf ?? "未取得"}／期貨 ${data.futuresNetOi.asOf ?? "未取得"}`}</p>
               </div>
               <div className="daily-brief-score">
-                <span className={`status ${data.overall}`}>{LABELS[data.overall] ?? "資料不足"}</span>
+                <span className="score-model-title">三項籌碼綜合評分</span>
+                <span className={`status ${data.overall}`}>{scoreStatusLabel}</span>
                 <strong>{data.score === null ? "—" : data.score}<small>{data.score === null ? "" : " / 100"}</small></strong>
+                <small className="score-model-note">三項各占 1/3；日期不一致或資料缺漏時不計分</small>
               </div>
             </div>
             <div className="daily-brief-metrics">
@@ -520,7 +539,7 @@ export default function Home() {
               <h2>上市現貨 × 台指期基礎判讀</h2>
               <span className={`status ${data.overall}`}><i className="dot" />{LABELS[data.overall] ?? "資料不足"}</span>
               <div className="score">{data.score === null ? "—" : data.score}<small>{data.score === null ? " 尚未評分" : " / 100"}</small></div>
-              <div className="muted">此分數只使用上市 T86 現貨與臺股期貨淨未平倉方向，不代表已涵蓋上市＋上櫃全市場，也不是漲跌機率。</div>
+              <div className="muted">此分數依上市外資現貨、上櫃外資現貨及台指期淨未平倉三項同日方向等權計算，各占 1/3。缺值或日期未對齊時不計分；不是漲跌機率。</div>
             </div>
             <div className="panel">
               <h2>資料狀態</h2>
@@ -1007,13 +1026,14 @@ export default function Home() {
                   {recentRows.map((row) => {
                     const raw = rawTrendValue(row, trendKey);
                     const value = scaledValue(raw, selectedOption);
+                    const hasCurrentScore = row.payload?.scoreModelVersion === "three-market-equal-v1";
                     return (
                       <tr key={row.trade_date}>
                         <td>{row.trade_date}</td>
                         <td>{trendDate(row, trendKey)}</td>
                         <td>{formatTrendValue(value, selectedOption)}</td>
-                        {trendKey !== "score" ? <td>{row.score === null ? "—" : `${row.score} / 100`}</td> : null}
-                        <td><span className={`status compact ${row.overall}`}>{LABELS[row.overall] ?? "資料不足"}</span></td>
+                        {trendKey !== "score" ? <td>{!hasCurrentScore || row.score === null ? "—" : `${row.score} / 100`}</td> : null}
+                        <td><span className={`status compact ${hasCurrentScore ? row.overall : "unavailable"}`}>{hasCurrentScore ? LABELS[row.overall] ?? "資料不足" : "舊版分數不比較"}</span></td>
                       </tr>
                     );
                   })}
@@ -1030,7 +1050,7 @@ export default function Home() {
             <h2 className="sectionTitle">最近方向摘要</h2>
             <div className="cols">
               <div className="panel">
-                <h2>最近七筆已評分快照</h2>
+                <h2>最近七筆新版評分快照</h2>
                 <div className="recent-direction">
                   <div className="direction-item">
                     <strong>{directionCounts.bullish}</strong>
@@ -1045,13 +1065,13 @@ export default function Home() {
                     <span>偏空</span>
                   </div>
                 </div>
-                <div className="muted">統計最近最多七筆有分數的存檔快照；目前共 {directionCounts.count} 筆。這是歷史分類次數，不是未來走勢預測。</div>
+                <div className="muted">只統計新版三項等權評分上線後的資料；舊版兩項分數不混入。新版目前累積 {directionCounts.count} 筆，非未來走勢預測。</div>
               </div>
               <div className="panel">
                 <h2>趨勢觀察原則</h2>
                 <div className="reason"><TrendingUp size={14} style={{ verticalAlign: "middle", marginRight: 7 }} />現貨與期貨方向一致時，訊號較有一致性，但仍需搭配連續資料觀察。</div>
                 <div className="reason"><TrendingDown size={14} style={{ verticalAlign: "middle", marginRight: 7 }} />借券賣出與融券是不同制度的市場資料，不可直接當成外資空單。</div>
-                <div className="muted">方向分數為簡化觀察指標，尚未經過歷史回測校準；資料日期不一致時應分開閱讀。</div>
+                <div className="muted">新版分數為三市場方向等權指標，尚未經過樣本外回測校準；舊版歷史分數不混合比較，資料日期不一致時不計分。</div>
               </div>
             </div>
           </section>

@@ -1,7 +1,10 @@
 export type Signal = "bullish" | "neutral" | "bearish" | "unavailable";
 
+// Version the scoring model so legacy scores are never mixed with the new history series.
+export const SCORE_MODEL_VERSION = "three-market-equal-v1" as const;
+
 // Increment when a data-shape or interpretation change makes older stored snapshots unsafe to reuse.
-export const SNAPSHOT_SCHEMA_VERSION = 8 as const;
+export const SNAPSHOT_SCHEMA_VERSION = 9 as const;
 export type Metric = {
   value: number | null;
   unit: string;
@@ -100,6 +103,7 @@ export type ForeignFlowBreadth = {
 
 export type Snapshot = {
   snapshotSchemaVersion: typeof SNAPSHOT_SCHEMA_VERSION;
+  scoreModelVersion: typeof SCORE_MODEL_VERSION;
   tradeDate: string | null;
   fetchedAt: string;
   foreignCashNetShares: Metric;
@@ -125,7 +129,8 @@ export function hasCurrentSnapshotSchema(value: unknown): boolean {
   return Boolean(
     value &&
     typeof value === "object" &&
-    (value as { snapshotSchemaVersion?: unknown }).snapshotSchemaVersion === SNAPSHOT_SCHEMA_VERSION
+    (value as { snapshotSchemaVersion?: unknown }).snapshotSchemaVersion === SNAPSHOT_SCHEMA_VERSION &&
+    (value as { scoreModelVersion?: unknown }).scoreModelVersion === SCORE_MODEL_VERSION
   );
 }
 
@@ -182,13 +187,12 @@ export function shouldPreserveExistingMarketSnapshot(
   return false;
 }
 
-/** The core daily record is based on listed T86 cash and matching TAIFEX data. */
+/** Archive listed T86 + matching TAIFEX data even when the three-market score is unavailable. */
 export function isSnapshotReadyForDailyArchive(snapshot: Snapshot): boolean {
   const date = snapshot.tradeDate;
   const listed = snapshot.foreignMarketFlows.find((market) => market.market === "上市");
   return Boolean(
     date &&
-    snapshot.overall !== "unavailable" &&
     snapshot.foreignCashNetShares.value !== null &&
     snapshot.foreignCashNetShares.asOf === date &&
     snapshot.futuresNetOi.value !== null &&
@@ -1092,19 +1096,58 @@ async function latestMarketIndex(): Promise<{value:number|null;date:string|null;
   }
 }
 
-function classify(foreign:number|null, futures:number|null, sbl:number|null): {overall:Signal;score:number|null;reasons:string[];cautions:string[]} {
-  const reasons:string[]=[]; const cautions:string[]=[]; let points=0; let count=0;
-  if(foreign!==null){count++; points += foreign>0?1:foreign<0?-1:0; reasons.push(`外陸資現貨買賣超為 ${foreign.toLocaleString("zh-TW")} 股，${foreign>0?"現貨呈淨買超":foreign<0?"現貨呈淨賣超":"接近平衡"}。`)}
-  if(futures!==null){count++; points += futures>0?1:futures<0?-1:0; reasons.push(`外資臺股期貨未平倉淨額為 ${futures.toLocaleString("zh-TW")} 口，${futures>0?"期貨淨多":futures<0?"期貨淨空":"多空接近平衡"}。`); cautions.push("期交所公布的外資及陸資（FINI）為多家機構彙總結果，不代表每一家機構的個別策略，也不等於外資全部市場部位。")}
-  if(sbl!==null){reasons.push(`全市場借券賣出餘額為 ${sbl.toLocaleString("zh-TW")}（原始資料單位依交易所欄位），需與前日比較才能判斷賣壓增減。`); cautions.push("借券賣出餘額是全市場彙總，不能直接歸因外資；單日餘額也不能單獨證明看空意圖。")}
-  if(count<2){return {overall:"unavailable",score:null,reasons,cautions:[...cautions,"關鍵資料不足，暫不產生多空總結論。"]}}
-  if(foreign!==null && futures!==null && foreign>0 && futures<0) cautions.push("現貨買超、期貨淨空並存，可能是避險或跨市場策略；不能直接判定外資轉空。")
-  if(foreign!==null && futures!==null && foreign<0 && futures<0) cautions.push("現貨與期貨同偏空，空方訊號較一致，但仍需觀察連續數日變化。")
-  const score=Math.round((points/count+1)*50);
-  const overall=score>=67?"bullish":score<=33?"bearish":"neutral";
-  reasons.push(`初版方向分數 ${score}/100：僅依目前可用的現貨淨買賣與臺股期貨淨未平倉方向計算，尚非經歷史回測驗證的預測模型。`);
-  cautions.push("此分數是簡化觀察指標，不是機率、報酬預測或投資建議；必須累積歷史資料後再校準。")
-  return {overall,score,reasons,cautions};
+function classify(
+  listedCash: number | null,
+  otcCash: number | null,
+  futures: number | null,
+  sbl: number | null,
+): { overall: Signal; score: number | null; reasons: string[]; cautions: string[] } {
+  const reasons: string[] = [];
+  const cautions: string[] = [];
+  const factors = [
+    { label: "上市外資現貨", value: listedCash, unit: "股", positive: "淨買超", negative: "淨賣超" },
+    { label: "上櫃外資現貨", value: otcCash, unit: "股", positive: "淨買超", negative: "淨賣超" },
+    { label: "台指期外資未平倉", value: futures, unit: "口", positive: "淨多單", negative: "淨空單" },
+  ];
+
+  for (const factor of factors) {
+    if (factor.value === null || !Number.isFinite(factor.value)) {
+      reasons.push(`${factor.label}缺少有效數值，未納入計分。`);
+      continue;
+    }
+    const direction = factor.value > 0 ? factor.positive : factor.value < 0 ? factor.negative : "接近平衡";
+    reasons.push(`${factor.label}為 ${factor.value.toLocaleString("zh-TW")} ${factor.unit}，${direction}。`);
+  }
+
+  if (factors.some((factor) => factor.value === null || !Number.isFinite(factor.value))) {
+    return {
+      overall: "unavailable",
+      score: null,
+      reasons,
+      cautions: [...cautions, "三項籌碼必須全部取得有效數值且資料日期一致，才計算綜合分數。"],
+    };
+  }
+
+  const points = factors.reduce((sum, factor) => sum + (factor.value! > 0 ? 1 : factor.value! < 0 ? -1 : 0), 0);
+  const score = Math.round(((points / factors.length) + 1) * 50);
+  const overall: Signal = score >= 67 ? "bullish" : score <= 33 ? "bearish" : "neutral";
+
+  if (listedCash! < 0 && otcCash! < 0 && futures! < 0) {
+    cautions.push("上市、上櫃現貨與台指期三項訊號均偏空；仍須結合連續多日與價格走勢，不宜視為必然下跌。");
+  } else if (listedCash! > 0 && otcCash! > 0 && futures! > 0) {
+    cautions.push("上市、上櫃現貨與台指期三項訊號均偏多；仍須觀察後續延續性。");
+  } else {
+    cautions.push("三項訊號若有方向分歧，可能涉及市場差異或避險配置；應分別檢視，不宜只看總分。");
+  }
+
+  if (sbl !== null) {
+    reasons.push(`全市場借券賣出餘額為 ${sbl.toLocaleString("zh-TW")}（原始資料單位依交易所欄位），需與前日比較才能判斷賣壓增減。`);
+    cautions.push("借券賣出餘額是全市場彙總，不能直接歸因外資；單日餘額也不能單獨證明看空意圖。");
+  }
+
+  cautions.push("三項籌碼各占 1/3，只比較正負方向，不把股數與期貨口數直接相加；分數不是漲跌機率或報酬預測。");
+  reasons.push(`三市場等權方向分數 ${score}/100：上市現貨、上櫃現貨與台指期各占 1/3；此為描述性籌碼指標，尚非經樣本外回測驗證的預測模型。`);
+  return { overall, score, reasons, cautions };
 }
 export async function buildSnapshot():Promise<Snapshot>{
   // Start all primary daily feeds together. Once both cash-flow dates are known,
@@ -1127,13 +1170,19 @@ export async function buildSnapshot():Promise<Snapshot>{
     stockFlowPromise,
   ]);
   const datesMatch=Boolean(cash.date && fut.date && cash.date===fut.date);
+  const scoreDatesMatch=Boolean(cash.date && otcCash.date && fut.date && cash.date===otcCash.date && cash.date===fut.date);
   const combinedCashAligned=Boolean(cash.date && otcCash.date && cash.date===otcCash.date);
   const combinedCashValue=combinedCashAligned && cash.value!==null && otcCash.value!==null
     ? cash.value+otcCash.value
     : null;
-  const verdict=datesMatch
-    ? classify(cash.value,fut.value,sbl.value)
-    : {overall:"unavailable" as Signal,score:null,reasons:["上市現貨與期貨資料日期尚未對齊，暫不合併計算原有大盤方向分數。"],cautions:[`上市現貨資料日期：${cash.date ?? "未取得"}；期貨資料日期：${fut.date ?? "未取得"}。`]};
+  const verdict=scoreDatesMatch
+    ? classify(cash.value,otcCash.value,fut.value,sbl.value)
+    : {
+        overall:"unavailable" as Signal,
+        score:null,
+        reasons:["三項籌碼資料日期未完全一致，暫不計算綜合方向分數。"],
+        cautions:[`上市現貨：${cash.date ?? "未取得"}；上櫃現貨：${otcCash.date ?? "未取得"}；台指期：${fut.date ?? "未取得"}。三者資料日期一致後才計分。`],
+      };
   if(!combinedCashAligned){
     verdict.cautions.push(`上市外資資料日：${cash.date ?? "未取得"}；上櫃外資資料日：${otcCash.date ?? "未取得"}。兩市場暫分開呈現，不合併計算。`);
   }
@@ -1153,6 +1202,7 @@ export async function buildSnapshot():Promise<Snapshot>{
   };
   return {
     snapshotSchemaVersion:SNAPSHOT_SCHEMA_VERSION,
+    scoreModelVersion:SCORE_MODEL_VERSION,
     tradeDate,
     fetchedAt:new Date().toISOString(),
     foreignCashNetShares:{

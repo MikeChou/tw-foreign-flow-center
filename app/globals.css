@@ -599,3 +599,12 @@ small{color:#292d32!important;font-size:12px}
   .daily-brief-metrics strong{font-size:18px!important}
   .brief-focus{grid-template-columns:95px 1fr}
 }
+
+
+/* Three-market equal-weight score labels and methodology. */
+.daily-brief-score{min-width:190px}
+.score-model-title{display:block;color:#171a1e!important;font-size:13px!important;font-weight:800;letter-spacing:.1px;margin-bottom:7px}
+.daily-brief-score .status{font-size:12px!important;margin-bottom:2px}
+.daily-brief-score>strong{margin-top:2px!important}
+.score-model-note{display:block!important;margin-top:4px;color:#292d32!important;font-size:11px!important;line-height:1.6}
+@media(max-width:480px){.daily-brief-score{min-width:unset}.score-model-title{font-size:13px!important}}
