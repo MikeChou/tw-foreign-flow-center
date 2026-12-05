@@ -1,10 +1,11 @@
+import { fetchLatestOfficialIndexCloses } from "@/lib/market-index";
 export type Signal = "bullish" | "neutral" | "bearish" | "unavailable";
 
 // Version the scoring model so legacy scores are never mixed with the new history series.
 export const SCORE_MODEL_VERSION = "three-market-equal-v1" as const;
 
 // Increment when a data-shape or interpretation change makes older stored snapshots unsafe to reuse.
-export const SNAPSHOT_SCHEMA_VERSION = 9 as const;
+export const SNAPSHOT_SCHEMA_VERSION = 10 as const;
 export type Metric = {
   value: number | null;
   unit: string;
@@ -113,6 +114,7 @@ export type Snapshot = {
   securitiesLendingSellBalance: Metric;
   marginShortBalance: Metric;
   marketIndex: Metric;
+  otcMarketIndex: Metric;
   foreignFlowBreadth: ForeignFlowBreadth;
   foreignMarketFlows: ForeignMarketFlowSnapshot[];
   topForeignBuys: ForeignStockFlow[];
@@ -1078,38 +1080,34 @@ async function latestMargin(): Promise<{value:number|null;date:string|null;unit:
   }
   return { value:null, date:null, unit:"張", note:"最近七日未取得 MI_MARGN 融券餘額資料。" };
 }
-async function latestMarketIndex(): Promise<{value:number|null;date:string|null;note:string}> {
+async function latestMarketIndices(): Promise<{
+  taiex: { value:number|null; date:string|null; note:string };
+  otc: { value:number|null; date:string|null; note:string };
+}> {
   try {
-    for (let back=0; back<7; back++) {
-      const requestedDate = taipeiYmd(back);
-      const j = await getJson(`https://www.twse.com.tw/rwd/zh/afterTrading/FMTQIK?response=json&date=${requestedDate}`);
-      const fields: string[] = j.fields ?? [];
-      const rows: any[][] = j.data ?? [];
-      const dateIx = fields.findIndex((field) => field.includes("日期"));
-      const indexIx = fields.findIndex((field) => field.includes("發行量加權股價指數"));
-      if ([dateIx, indexIx].some((index) => index < 0) || !rows.length) continue;
-
-      // FMTQIK returns the daily rows for the requested month, not a single-day row.
-      // Never take rows[0]: it is usually the first trading day of that month.
-      // Match the actual row date to the requested trading date before saving.
-      const row = rows.find((candidate: any[]) =>
-        Array.isArray(candidate) && normalizeDate(candidate[dateIx]) === normalizeDate(requestedDate)
-      );
-      if (!row) continue;
-
-      const asOf = normalizeDate(row[dateIx]);
-      const value = n(row[indexIx]);
-      if (!asOf || value === null) continue;
-      return {
-        value,
-        date: asOf,
-        note: "證交所集中市場發行量加權股價指數收盤值；已依 FMTQIK 每月資料中的實際交易日期配對；僅代表上市市場大盤。",
-      };
-    }
-    throw new Error("最近七日未取得可與查詢日期精確配對的指數資料");
-  } catch (e: unknown) {
-    const message = e instanceof Error ? e.message : "未知錯誤";
-    return { value:null, date:null, note:`大盤指數暫不可用：${message}` };
+    const latest=await fetchLatestOfficialIndexCloses();
+    return {
+      taiex: {
+        value:latest.taiex?.close ?? null,
+        date:latest.taiex?.date ?? null,
+        note:latest.taiex
+          ? "證交所發行量加權股價指數收盤值；依官方 MI_5MINS_HIST 每月資料列的實際交易日期配對。"
+          : "最近三個月份未取得可用加權指數收盤資料。",
+      },
+      otc: {
+        value:latest.otc?.close ?? null,
+        date:latest.otc?.date ?? null,
+        note:latest.otc
+          ? "櫃買中心櫃買指數收盤值；依官方 indexInfo/inx 每月資料列的實際交易日期配對。"
+          : "最近三個月份未取得可用櫃買指數收盤資料。",
+      },
+    };
+  } catch (error: unknown) {
+    const message=error instanceof Error?error.message:"未知錯誤";
+    return {
+      taiex:{value:null,date:null,note:`加權指數暫不可用：${message}`},
+      otc:{value:null,date:null,note:`櫃買指數暫不可用：${message}`},
+    };
   }
 }
 
@@ -1175,11 +1173,11 @@ export async function buildSnapshot():Promise<Snapshot>{
   const futuresPromise=latestTaifex();
   const lendingPromise=latestSbl();
   const marginPromise=latestMargin();
-  const indexPromise=latestMarketIndex();
+  const indexPromise=latestMarketIndices();
 
   const [cash,otcCash]=await Promise.all([listedCashPromise,otcCashPromise]);
   const stockFlowPromise=enrichForeignMarkets(cash.stocks,cash.date,otcCash.stocks,otcCash.date);
-  const [fut,sbl,margin,index,stockFlow]=await Promise.all([
+  const [fut,sbl,margin,indexes,stockFlow]=await Promise.all([
     futuresPromise,
     lendingPromise,
     marginPromise,
@@ -1192,6 +1190,8 @@ export async function buildSnapshot():Promise<Snapshot>{
   const combinedCashValue=combinedCashAligned && cash.value!==null && otcCash.value!==null
     ? cash.value+otcCash.value
     : null;
+  const index=indexes.taiex;
+  const otcIndex=indexes.otc;
   const verdict=scoreDatesMatch
     ? classify(cash.value,otcCash.value,fut.value,sbl.value)
     : {
@@ -1239,7 +1239,8 @@ export async function buildSnapshot():Promise<Snapshot>{
     },
     securitiesLendingSellBalance:{value:sbl.value,unit:sbl.unit,asOf:sbl.date,source:"TWSE TWT93U",note:sbl.note,signal:"neutral"},
     marginShortBalance:{value:margin.value,unit:margin.unit,asOf:margin.date,source:"TWSE MI_MARGN",note:margin.note,signal:"neutral"},
-    marketIndex:{value:index.value,unit:"點",asOf:index.date,source:"TWSE FMTQIK",note:index.note,signal:"neutral"},
+    marketIndex:{value:index.value,unit:"點",asOf:index.date,source:"TWSE TAIEX/MI_5MINS_HIST",note:index.note,signal:"neutral"},
+    otcMarketIndex:{value:otcIndex.value,unit:"點",asOf:otcIndex.date,source:"TPEx indexInfo/inx",note:otcIndex.note,signal:"neutral"},
     foreignFlowBreadth:stockFlow.combinedBreadth,
     foreignMarketFlows:stockFlow.markets,
     topForeignBuys:stockFlow.combinedBuys,
@@ -1254,6 +1255,8 @@ export async function buildSnapshot():Promise<Snapshot>{
       {label:"期交所三大法人期貨未平倉",url:"https://openapi.taifex.com.tw/"},
       {label:"證交所借券及借券賣出說明",url:"https://www.twse.com.tw/zh/products/sbl/disclosures/info.html"},
       {label:"證交所融資融券資訊",url:"https://www.twse.com.tw/zh/trading/margin/MI_MARGN.html"},
+      {label:"證交所發行量加權股價指數歷史資料",url:"https://www.twse.com.tw/indicesReport/MI_5MINS_HIST"},
+      {label:"櫃買中心櫃買指數歷史資料",url:"https://www.tpex.org.tw/zh-tw/indices/stock-index/industrial/inxh.html"},
       {label:"證交所集中市場每日成交資訊",url:"https://www.twse.com.tw/zh/trading/historical/stock-day.html"}
     ]
   };
