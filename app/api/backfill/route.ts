@@ -139,8 +139,8 @@ function parseTpexRows(raw: any, iso: string): Stock[] {
     const fields = table.fields;
     const codeIx = findField(fields, ["代號"]);
     const nameIx = findField(fields, ["名稱"]);
-    const buyIx = findField(fields, ["外資", "買進"], ["自營商"]);
-    const sellIx = findField(fields, ["外資", "賣出"], ["自營商"]);
+    const buyIx = findField(fields, ["買進"], ["自營商"]);
+    const sellIx = findField(fields, ["賣出"], ["自營商"]);
     let netIx = findField(fields, ["外資", "買賣超"], ["自營商"]);
     if (netIx < 0) netIx = findField(fields, ["外資", "買賣超"]);
     if (codeIx < 0 || nameIx < 0 || (netIx < 0 && (buyIx < 0 || sellIx < 0))) {
@@ -354,7 +354,7 @@ function metric(value: number | null, unit: string, asOf: string, source: string
   return { value, unit, asOf: value === null ? null : asOf, source, note, signal: signal(value) };
 }
 
-function makeCoreSnapshot(iso: string, listed: Stock[], otc: Stock[], futures: number, sbl: number | null, margin: number | null, index: number | null, mapped: { listed: Map<string, string>; otc: Map<string, string> }): any {
+function makeCoreSnapshot(iso: string, listed: Stock[], otc: Stock[], otcAvailable: boolean, futures: number, sbl: number | null, margin: number | null, index: number | null, mapped: { listed: Map<string, string>; otc: Map<string, string> }): any {
   const listedRows = listed.map((row) => ({ ...row, industry: mapped.listed.get(row.code) ?? "未分類" }));
   const otcRows = otc.map((row) => ({ ...row, industry: mapped.otc.get(row.code) ?? "未分類" }));
   const listedNet = listedRows.reduce((sum, row) => sum + row.netShares, 0);
@@ -526,7 +526,7 @@ export async function GET(req: NextRequest) {
       }
 
       if (listed && futures !== null) {
-        const snapshot = makeCoreSnapshot(date, listedRows, otcRows, futures, sbl, margin, index, industryMaps);
+        const snapshot = makeCoreSnapshot(date, listedRows, otcRows, otc !== null, futures, sbl, margin, index, industryMaps);
         const { data: existingCore, error: coreReadError } = await supabase
           .from("daily_snapshots").select("payload")
           .eq("trade_date", date).maybeSingle();
