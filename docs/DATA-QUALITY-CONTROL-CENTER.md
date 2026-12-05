@@ -19,9 +19,11 @@ Repository：MikeChou/tw-foreign-flow-center
 - `/api/cron`：每日抓取並分別保存市場快照，核心快照目前以上市現貨與台指期同日且可存檔為核心條件。
 - `/api/history`：讀取 compact history view、官方指數歷史及 index-only sessions；缺少核心籌碼的日期不會偽造籌碼值。
 - `/api/dashboard`：讀取新鮮且符合 schema 的核心快照，否則回退官方即時來源。
-- `/api/admin/backfill-indices`：既有指數補檔入口，需進一步檢查其授權、分月寫入與錯誤處理。
-- `lib/market-index.ts`：TWSE / TPEx 官方月資料解析器；目前已確認存在取得函式，但尚未證明每日 Cron 將指數寫入 `market_index_history`。
-- `lib/analysis.ts`：已有六指標 × 雙指數 × 三個 horizon 的 Pearson / Spearman 計算；需針對 horizon 配對及日期語意補上獨立測試。
+- `/api/admin/data-quality`：CRON_SECRET 保護的唯讀品質稽核 API，檢查六項核心指標、來源日期、上市／上櫃快照覆蓋及官方指數日期。
+- `/api/admin/index-audit?year=YYYY&month=MM`：CRON_SECRET 保護的唯讀月度官方指數核對器，比對 TWSE、TPEx 日期、收盤值與來源日期；不寫入資料。
+- `/api/admin/backfill-indices`：舊補檔入口已退役（HTTP 410），避免誤用舊批次寫入流程。
+- `lib/market-index.ts`：TWSE `MI_5MINS_HIST` 與 TPEx `indexInfo/inx` 月資料解析器，輸出 `{date, close}`；每日 Cron 已分別更新兩個市場最新官方指數，保留另一市場既有值。
+- `lib/analysis.ts`：六指標 × 雙指數 × 三個 horizon 共 36 組分析；每組輸出 Pearson 與 Spearman。獨立 fixture 已檢查樣本數、係數範圍、日期錯配及 index-only sessions。
 
 ## 3. 資料庫現況基線（2026-12-05 查詢）
 
@@ -50,10 +52,10 @@ Repository：MikeChou/tw-foreign-flow-center
 ## 6. 交付順序
 
 - DQ-1：現有功能盤點、品質規則、資料庫狀態與歷史稽核基準。
-- DQ-2：唯讀歷史稽核器及可重複執行的報告。
-- DQ-3：每日品質閘門與持久化檢查紀錄。
-- DQ-4：六指標相關性／報酬 horizon 獨立驗證。
-- DQ-5：品質監控 API 與介面。
+- DQ-2：唯讀月度歷史稽核器已建立；全期間 2023-12 起逐月執行及差異報告仍待實際跑批。
+- DQ-3：Cron 核心快照品質閘門已加入；異常追蹤表 migration 已建立，尚未套用正式資料庫，持久化寫入流程仍待完成。
+- DQ-4：六指標相關性／報酬 horizon 獨立 fixture 已建立，CI 驗證中。
+- DQ-5：唯讀品質 API 已建立；管理總覽介面因目前專案尚無登入／RBAC，不得以公開頁面暴露管理資料或 CRON_SECRET，待建立安全管理身分驗證後接入。
 - DQ-6：整合測試、Preview 驗收、Production 發布（需另行核准）。
 
 ## 7. 安全與發布原則
@@ -66,8 +68,8 @@ Repository：MikeChou/tw-foreign-flow-center
 
 ## 8. 首批已知待查項目
 
-- 確認 `/api/admin/backfill-indices` 的保護機制及是否真的將逐月官方資料寫入 `market_index_history`。
-- 確認每日 Cron 是否更新官方指數歷史表；目前已讀 Cron 未見其寫入該表的程式碼。
-- 核對 `history_snapshots_compact` view 與 migration 定義，確認六指標的來源欄位、日期對齊和 NULL 保留。
-- 釐清 2023-12-26 融券資料 unavailable 的官方來源狀況。
-- 重新驗證相關性程式的五日報酬定義：現有程式以 index observation offset 5 計算，需確認是否符合「未來五個交易日」的正式定義及可用樣本起點。
+- 逐月執行 2023-12 至最新月份的官方指數核對；目前只建立單月核對 API，尚未完成全期間跑批。
+- 對正式資料庫套用異常追蹤 migration 前，先完成 Preview 驗證與寫入流程審查；目前未套用。
+- 釐清 2023-12-26 融券資料 unavailable 的官方來源狀況；缺值持續保留，不視為 0。
+- 管理總覽 UI 需先補上正式登入／RBAC；目前未建立未受保護的管理介面。
+- 五交易日報酬以訊號日後第 5 個指數觀測值計算；程式已用 index-only sessions 保留交易日序列，獨立測試檢查五日樣本起點。
