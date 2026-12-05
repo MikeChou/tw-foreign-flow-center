@@ -124,6 +124,15 @@ export async function GET() {
     });
   }
 
+  console.info("[history] Official index rows loaded.", {
+    coreFirstDate: firstDate,
+    indexRowsCount: indexRows?.length ?? 0,
+    indexFirstDate: indexRows?.[0]?.trade_date ?? null,
+    indexLastDate: indexRows?.[indexRows.length - 1]?.trade_date ?? null,
+    indexQueryError: indexError?.message ?? null,
+    anchorDate: indexAnchorRow?.trade_date ?? null,
+  });
+
   const indexByDate = new Map<string, any>(
     (indexRows ?? []).map((row: any) => [row.trade_date, row]),
   );
