@@ -8,10 +8,13 @@ export type HistoryMetric = {
 export type HistoryPayload = {
   score?: number | null;
   foreignCashNetShares?: HistoryMetric;
+  otcForeignCashNetShares?: HistoryMetric;
+  combinedForeignCashNetShares?: HistoryMetric;
   futuresNetOi?: HistoryMetric;
   securitiesLendingSellBalance?: HistoryMetric;
   marginShortBalance?: HistoryMetric;
   marketIndex?: HistoryMetric;
+  otcMarketIndex?: HistoryMetric;
 };
 
 export type HistoryRow = {
@@ -41,10 +44,13 @@ export type MetricTrend = {
 
 export type TrendMetricKey =
   | "foreignCashNetShares"
+  | "otcForeignCashNetShares"
+  | "combinedForeignCashNetShares"
   | "futuresNetOi"
   | "securitiesLendingSellBalance"
   | "marginShortBalance"
-  | "marketIndex";
+  | "marketIndex"
+  | "otcMarketIndex";
 
 function sign(value: number): -1 | 0 | 1 {
   return value > 0 ? 1 : value < 0 ? -1 : 0;
@@ -124,10 +130,11 @@ export function analyzeCashFuturesAlignment(
 export function hasRepeatedIndexCloseValues(
   history: HistoryRow[],
   minimumConsecutive = 4,
+  key: "marketIndex" | "otcMarketIndex" = "marketIndex",
 ): boolean {
   const byDate = new Map<string, number>();
   for (const row of history) {
-    const point = metricValue(row, "marketIndex");
+    const point = metricValue(row, key);
     if (point) byDate.set(point.date, point.value);
   }
 
@@ -188,7 +195,7 @@ export function summarizeMetricTrend(
     total: key === "foreignCashNetShares" && points.length > 0
       ? points.reduce((sum, point) => sum + point.value, 0)
       : null,
-    percentChange: key === "marketIndex" ? percentChange : null,
+    percentChange: key === "marketIndex" || key === "otcMarketIndex" ? percentChange : null,
   };
 }
 
@@ -432,4 +439,154 @@ export function backtestAlignedCashFuturesSignals(
     fromDate: signalDates[0] ?? null,
     toDate: signalDates[signalDates.length - 1] ?? null,
   };
+}
+
+
+export type SixIndicatorCorrelationSummary = {
+  key: string;
+  indicator: string;
+  benchmark: "加權指數" | "櫃買指數";
+  horizon: "同日報酬" | "下一交易日報酬" | "未來5交易日報酬";
+  count: number;
+  minimumSamples: number;
+  fromDate: string | null;
+  toDate: string | null;
+  pearson: number | null;
+  spearman: number | null;
+};
+
+type IndicatorDefinition = {
+  key: TrendMetricKey;
+  label: string;
+  useDailyChange: boolean;
+};
+
+type ReturnHorizon = {
+  key: "same-day" | "next-session" | "five-session";
+  label: SixIndicatorCorrelationSummary["horizon"];
+  offset: number;
+};
+
+const sixIndicators: IndicatorDefinition[] = [
+  { key: "foreignCashNetShares", label: "外資現貨買賣超（上市）", useDailyChange: false },
+  { key: "otcForeignCashNetShares", label: "外資現貨買賣超（上櫃）", useDailyChange: false },
+  { key: "combinedForeignCashNetShares", label: "外資現貨買賣超（上市＋上櫃）", useDailyChange: false },
+  { key: "futuresNetOi", label: "外資臺股期貨淨未平倉每日變化", useDailyChange: true },
+  { key: "securitiesLendingSellBalance", label: "全市場借券賣出餘額每日變化", useDailyChange: true },
+  { key: "marginShortBalance", label: "上市市場融券餘額每日變化", useDailyChange: true },
+];
+
+const returnHorizons: ReturnHorizon[] = [
+  { key: "same-day", label: "同日報酬", offset: 0 },
+  { key: "next-session", label: "下一交易日報酬", offset: 1 },
+  { key: "five-session", label: "未來5交易日報酬", offset: 5 },
+];
+
+function rankAverage(values: number[]): number[] {
+  const sorted = values.map((value, index) => ({ value, index }))
+    .sort((a, b) => a.value - b.value);
+  const ranks = new Array<number>(values.length);
+  let cursor = 0;
+  while (cursor < sorted.length) {
+    let end = cursor + 1;
+    while (end < sorted.length && sorted[end].value === sorted[cursor].value) end += 1;
+    // Ranks are one-based; tied observations receive the average occupied rank.
+    const averageRank = ((cursor + 1) + end) / 2;
+    for (let i = cursor; i < end; i += 1) ranks[sorted[i].index] = averageRank;
+    cursor = end;
+  }
+  return ranks;
+}
+
+function spearmanCorrelation(pairs: Array<{ x: number; y: number }>): number | null {
+  if (pairs.length < 2) return null;
+  const xRanks = rankAverage(pairs.map((pair) => pair.x));
+  const yRanks = rankAverage(pairs.map((pair) => pair.y));
+  return pearsonCorrelation(pairs.map((_, index) => ({ x: xRanks[index], y: yRanks[index] })));
+}
+
+function metricSeries(history: HistoryRow[], key: TrendMetricKey): DatedValues {
+  return valuesByDate(history, key);
+}
+
+/**
+ * Compare all six requested flow/position indicators with both official
+ * market benchmarks for same-day, next-session and five-session returns.
+ *
+ * Position/balance measures use the exact trading-day change rather than
+ * their absolute level. Every pair is matched by source date; no forward-fill
+ * or date substitution is used. Return horizons are counted in actual index
+ * observations (trading sessions), not calendar days.
+ */
+export function analyzeSixIndicatorIndexRelationships(
+  history: HistoryRow[],
+  minimumSamples = 20,
+): SixIndicatorCorrelationSummary[] {
+  const benchmarks = [
+    { key: "marketIndex" as const, label: "加權指數" as const },
+    { key: "otcMarketIndex" as const, label: "櫃買指數" as const },
+  ];
+
+  const output: SixIndicatorCorrelationSummary[] = [];
+  const allSignalSeries = new Map<TrendMetricKey, DatedValues>();
+  for (const definition of sixIndicators) {
+    allSignalSeries.set(definition.key, metricSeries(history, definition.key));
+  }
+
+  for (const benchmark of benchmarks) {
+    const index = metricSeries(history, benchmark.key);
+    const indexDates = [...index.keys()].sort((a, b) => a.localeCompare(b));
+
+    for (const indicator of sixIndicators) {
+      const signal = allSignalSeries.get(indicator.key) ?? new Map<string, number>();
+      for (const horizon of returnHorizons) {
+        const pairs: Array<{ date: string; x: number; y: number }> = [];
+
+        for (let i = 1; i < indexDates.length; i += 1) {
+          const signalDate = indexDates[i];
+          const previousDate = indexDates[i - 1];
+          const currentIndex = index.get(signalDate);
+          const previousIndex = index.get(previousDate);
+          const futureIndex = index.get(indexDates[i + horizon.offset]);
+          if (
+            currentIndex === undefined ||
+            previousIndex === undefined ||
+            futureIndex === undefined ||
+            previousIndex <= 0 ||
+            currentIndex <= 0
+          ) continue;
+
+          const currentSignal = signal.get(signalDate);
+          if (currentSignal === undefined) continue;
+          let signalValue = currentSignal;
+
+          if (indicator.useDailyChange) {
+            const previousSignal = signal.get(previousDate);
+            if (previousSignal === undefined) continue;
+            signalValue = currentSignal - previousSignal;
+          }
+
+          const returnPct = ((futureIndex - (horizon.offset === 0 ? previousIndex : currentIndex))
+            / (horizon.offset === 0 ? previousIndex : currentIndex)) * 100;
+          pairs.push({ date: signalDate, x: signalValue, y: returnPct });
+        }
+
+        const enough = pairs.length >= minimumSamples;
+        output.push({
+          key: `${benchmark.key}:${indicator.key}:${horizon.key}`,
+          indicator: indicator.label,
+          benchmark: benchmark.label,
+          horizon: horizon.label,
+          count: pairs.length,
+          minimumSamples,
+          fromDate: pairs[0]?.date ?? null,
+          toDate: pairs[pairs.length - 1]?.date ?? null,
+          pearson: enough ? pearsonCorrelation(pairs.map(({ x, y }) => ({ x, y }))) : null,
+          spearman: enough ? spearmanCorrelation(pairs.map(({ x, y }) => ({ x, y }))) : null,
+        });
+      }
+    }
+  }
+
+  return output;
 }
