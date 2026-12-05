@@ -121,16 +121,19 @@ export async function fetchLatestOfficialIndexCloses(): Promise<{taiex:OfficialI
     const absolute=today.year*12+today.month-1-offset;
     const year=Math.floor(absolute/12);
     const month=absolute%12+1;
-    const results=await Promise.allSettled([
+    const results: [
+      PromiseSettledResult<OfficialIndexClose[]>,
+      PromiseSettledResult<OfficialIndexClose[]>
+    ] = await Promise.allSettled([
       taiex ? Promise.resolve([] as OfficialIndexClose[]) : fetchTaiwanIndexMonth(year,month),
       otc ? Promise.resolve([] as OfficialIndexClose[]) : fetchOtcIndexMonth(year,month),
     ]);
     if(results[0].status==="fulfilled" && !taiex){
-      const values=results[0].value.filter((point)=>point.date<=today.date);
+      const values: OfficialIndexClose[] = results[0].value.filter((point: OfficialIndexClose)=>point.date<=today.date);
       taiex=values[values.length-1] ?? null;
     }
     if(results[1].status==="fulfilled" && !otc){
-      const values=results[1].value.filter((point)=>point.date<=today.date);
+      const values: OfficialIndexClose[] = results[1].value.filter((point: OfficialIndexClose)=>point.date<=today.date);
       otc=values[values.length-1] ?? null;
     }
   }
