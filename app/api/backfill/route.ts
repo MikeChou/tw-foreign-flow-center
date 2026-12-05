@@ -154,10 +154,10 @@ function findField(fields: string[], includes: string[], excludes: string[] = []
 }
 
 function parseListedHtml(html: string): Stock[] {
-  const rows = html.match(/<tr\\b[^>]*>[\\s\\S]*?<\\/tr>/gi) ?? [];
+  const rows = html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) ?? [];
   const stocks: Stock[] = [];
   for (const htmlRow of rows) {
-    const cells = (htmlRow.match(/<t[dh]\\b[^>]*>[\\s\\S]*?<\\/t[dh]>/gi) ?? []).map(htmlText);
+    const cells = (htmlRow.match(/<t[dh]\b[^>]*>[\s\S]*?<\/t[dh]>/gi) ?? []).map(htmlText);
     if (cells.length < 5 || !isStockCode(cells[0])) continue;
     const buy = number(cells[2]);
     const sell = number(cells[3]);
