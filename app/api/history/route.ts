@@ -64,16 +64,20 @@ export async function GET() {
       { headers: { "Cache-Control": "no-store" } });
   }
   const supabase = createClient(url, key, { auth: { persistSession: false } });
+  const supabaseProjectRef = (() => {
+    try { return new URL(url).hostname.split(".")[0]; }
+    catch { return "invalid-url"; }
+  })();
   const { data: coreRows, error: coreError } = await supabase
     .from("daily_snapshots").select("trade_date, overall, score, payload")
-    .order("trade_date", { ascending: false }).limit(90);
+    .order("trade_date", { ascending: false }).limit(800);
   if (coreError) {
     return NextResponse.json({ configured: true, count: 0, rows: [], error: coreError.message, code: coreError.code },
       { status: 502, headers: { "Cache-Control": "no-store" } });
   }
   const { data: marketRows, error: marketError } = await supabase
     .from("market_daily_snapshots").select("market, trade_date, payload")
-    .order("trade_date", { ascending: false }).limit(180);
+    .order("trade_date", { ascending: false }).limit(1600);
   if (marketError) {
     console.warn("[history] Independent market history unavailable; apply the updated Supabase schema.", {
       message: marketError.message, code: marketError.code,
@@ -87,7 +91,12 @@ export async function GET() {
     const includeRankings = i >= Math.max(0, ascendingCore.length - 20);
     rowsByDate.set(row.trade_date, compactCoreSnapshot(row, includeRankings));
   }
+  const { count: exactCoreCount, error: exactCountError } = await supabase
+    .from("daily_snapshots").select("trade_date", { count: "exact", head: true });
   console.info("[history] Core snapshot query completed.", {
+    supabaseProjectRef,
+    exactCoreCount,
+    exactCountError: exactCountError?.message ?? null,
     rowCount: coreRows?.length ?? 0,
     dates: (coreRows ?? []).map((row: any) => row.trade_date),
   });
