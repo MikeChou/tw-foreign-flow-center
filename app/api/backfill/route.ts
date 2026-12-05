@@ -224,32 +224,33 @@ function htmlText(value: string): string {
 }
 
 function fetchTaifexNet(html: string, iso: string): number {
-  const dateText = htmlText((html.match(/Date:\s*<[^>]+>([^<]+)/i) ?? [])[1] ?? "");
-  if (dateText && !dateText.includes(iso.replace(/-/g, "/"))) {
-    throw new Error(`TAIFEX 回傳日期不符：${dateText}`);
+  const visible = htmlText(html);
+  const dateMatch = visible.match(/Date:\\s*(\\d{4})\\/(\\d{1,2})\\/(\\d{1,2})/i);
+  if (dateMatch) {
+    const returnedDate = `${dateMatch[1]}-${String(Number(dateMatch[2])).padStart(2, "0")}-${String(Number(dateMatch[3])).padStart(2, "0")}`;
+    if (returnedDate !== iso) throw new Error(`TAIFEX 回傳日期不符：${returnedDate}`);
   }
-  const rows = html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) ?? [];
-  let contract = "";
+
+  const rows = html.match(/<tr\\b[^>]*>[\\s\\S]*?<\\/tr>/gi) ?? [];
+  let currentContract = "";
+  const otherContracts = new Set(["TE", "TF", "MTX", "TMF", "STF", "TXO", "TFO", "ZEF", "ZFF", "ETF", "GTF", "XIF", "G2F", "M1F", "E4F", "BTF", "SOF", "SHF", "TJF", "SPF", "UNF", "UDF", "SXF", "F1F"]);
   for (const htmlRow of rows) {
-    const cellHtml = htmlRow.match(/<t[dh]\b[^>]*>[\s\S]*?<\/t[dh]>/gi) ?? [];
-    const cells = cellHtml.map(htmlText);
+    const cells = (htmlRow.match(/<t[dh]\\b[^>]*>[\\s\\S]*?<\\/t[dh]>/gi) ?? []).map(htmlText);
     if (!cells.length) continue;
-    if (cells.length >= 15 && cells[1] === "TX") {
-      contract = "TX";
-      const item = cells[2];
-      if (item === "FINI" || item === "Foreign Investors") {
-        const value = number(cells[13]);
-        if (value !== null) return value;
-      }
-      continue;
-    }
-    if (contract === "TX" && cells.length >= 14) {
-      const item = cells[0];
-      if (item === "FINI" || item === "Foreign Investors") {
-        const value = number(cells[12]);
-        if (value !== null) return value;
-      }
-    }
+
+    // Product codes are printed once per vertically merged block. Retain TX
+    // for the following Dealers / Investment Trust / FINI rows until the next
+    // contract code appears.
+    const contractCell = cells.find((cell) => cell === "TX" || otherContracts.has(cell));
+    if (contractCell) currentContract = contractCell;
+
+    const finiIndex = cells.findIndex((cell) => cell.trim().toUpperCase() === "FINI");
+    if (finiIndex < 0 || currentContract !== "TX") continue;
+
+    // After the Item column, six pairs follow. The 11th number is net open
+    // interest volume (long OI, short OI, then net OI).
+    const netOpenInterest = number(cells[finiIndex + 11]);
+    if (netOpenInterest !== null) return netOpenInterest;
   }
   throw new Error("TAIFEX 指定日期找不到 TX／FINI 未平倉淨口數");
 }
