@@ -8,6 +8,11 @@ const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText;
 const moduleBox = { exports: {} };
+const indexSource = fs.readFileSync("lib/market-index.ts", "utf8");
+const compiledIndex = ts.transpileModule(indexSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText;
+const indexModuleBox = { exports: {} };
 
 const currentDate = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit",
@@ -186,10 +191,28 @@ async function mockFetch(input) {
   throw new Error(`Unexpected test URL: ${url.href}`);
 }
 
+vm.runInNewContext(compiledIndex, {
+  module: indexModuleBox,
+  exports: indexModuleBox.exports,
+  require,
+  fetch: mockFetch,
+  AbortSignal,
+  URL,
+  Date,
+  Intl,
+  Promise,
+  Number,
+  String,
+  Array,
+  Map,
+  Math,
+  Error,
+}, { filename: "market-index.transpiled.cjs" });
+
 const sandbox = {
   module: moduleBox,
   exports: moduleBox.exports,
-  require,
+  require: (id) => id === "@/lib/market-index" ? indexModuleBox.exports : require(id),
   fetch: mockFetch,
   AbortSignal,
   setTimeout,
