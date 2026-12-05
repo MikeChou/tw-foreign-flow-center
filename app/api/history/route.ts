@@ -98,7 +98,6 @@ export async function GET() {
   const { data: indexRows, error: indexError } = await supabase
     .from("market_index_history")
     .select("trade_date, taiex_close, otc_close, taiex_source_date, otc_source_date, taiex_source, otc_source")
-    .gte("trade_date", firstDate)
     .order("trade_date", { ascending: true })
     .limit(900);
 
@@ -123,15 +122,6 @@ export async function GET() {
       code: indexAnchorError.code,
     });
   }
-
-  console.info("[history] Official index rows loaded.", {
-    coreFirstDate: firstDate,
-    indexRowsCount: indexRows?.length ?? 0,
-    indexFirstDate: indexRows?.[0]?.trade_date ?? null,
-    indexLastDate: indexRows?.[indexRows.length - 1]?.trade_date ?? null,
-    indexQueryError: indexError?.message ?? null,
-    anchorDate: indexAnchorRow?.trade_date ?? null,
-  });
 
   const indexByDate = new Map<string, any>(
     (indexRows ?? []).map((row: any) => [row.trade_date, row]),
