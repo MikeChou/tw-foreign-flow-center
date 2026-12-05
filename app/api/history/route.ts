@@ -162,9 +162,46 @@ export async function GET() {
     };
   });
 
+  // Keep official index sessions even when an entire core snapshot is absent.
+  // These rows carry no fabricated investor-flow values; they only preserve
+  // the true trading-session sequence for next-session and five-session returns.
+  const coreDateSet = new Set(ascendingRows.map((row: any) => String(row.trade_date)));
+  const indexOnlyRows = (indexRows ?? [])
+    .filter((row: any) => String(row.trade_date) >= firstDate && !coreDateSet.has(String(row.trade_date)))
+    .filter((row: any) => row.taiex_close !== null || row.otc_close !== null)
+    .map((row: any) => ({
+      trade_date: String(row.trade_date),
+      overall: "unavailable",
+      score: null,
+      indexAnchorOnly: true,
+      payload: {
+        score: null,
+        overall: "unavailable",
+        indexAnchorOnly: true,
+        marketIndex: {
+          value: row.taiex_close === null || row.taiex_close === undefined ? null : Number(row.taiex_close),
+          asOf: row.taiex_source_date ?? null,
+          unit: "點",
+          source: row.taiex_source ?? "TWSE official daily index archive",
+          note: "當日缺少核心籌碼快照；僅保留官方指數，供交易日報酬期間計算。",
+          signal: "neutral",
+        },
+        otcMarketIndex: {
+          value: row.otc_close === null || row.otc_close === undefined ? null : Number(row.otc_close),
+          asOf: row.otc_source_date ?? null,
+          unit: "點",
+          source: row.otc_source ?? "TPEx official OTC index archive",
+          note: "當日缺少核心籌碼快照；僅保留官方指數，供交易日報酬期間計算。",
+          signal: "neutral",
+        },
+      },
+    }));
+
   console.info("[history] Compact history query completed.", {
     supabaseProjectRef,
     rowCount: rows.length,
+    indexOnlyCount: indexOnlyRows.length,
+    indexOnlyDates: indexOnlyRows.map((row: any) => row.trade_date),
     firstDate: rows[0]?.trade_date ?? null,
     lastDate: rows[rows.length - 1]?.trade_date ?? null,
   });
@@ -196,7 +233,11 @@ export async function GET() {
       },
     },
   } : null;
-  const outputRows = anchor ? [anchor, ...rows] : rows;
+  const outputRows = [
+    ...(anchor ? [anchor] : []),
+    ...rows,
+    ...indexOnlyRows,
+  ].sort((a: any, b: any) => String(a.trade_date).localeCompare(String(b.trade_date)));
 
   return NextResponse.json({
     configured: true,
