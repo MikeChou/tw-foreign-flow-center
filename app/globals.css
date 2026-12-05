@@ -713,3 +713,55 @@ small{color:#292d32!important;font-size:12px}
   .index-data-warning{padding:12px 13px;font-size:12px}
   .index-data-warning strong{font-size:13px}
 }
+
+
+/* Dual-index six-indicator correlation results. */
+.relationship-table-wrap{
+  width:100%;
+  overflow-x:auto;
+  margin:12px 0;
+}
+.relationship-table{
+  width:100%;
+  min-width:1080px;
+  border-collapse:collapse;
+  font-size:12px;
+  line-height:1.55;
+  color:#101418;
+}
+.relationship-table th{
+  position:sticky;
+  top:0;
+  z-index:1;
+  padding:10px 9px;
+  text-align:left;
+  white-space:nowrap;
+  background:#efeee8;
+  color:#101418;
+  border-bottom:1px solid #c9c7bd;
+  font-weight:800;
+}
+.relationship-table td{
+  padding:9px;
+  vertical-align:top;
+  border-bottom:1px solid #deddd6;
+  color:#15181c;
+  background:#fffefa;
+}
+.relationship-table tbody tr:nth-child(even) td{
+  background:#f7f6f0;
+}
+.relationship-table td:nth-child(4),
+.relationship-table td:nth-child(5),
+.relationship-table td:nth-child(6){
+  white-space:nowrap;
+  font-variant-numeric:tabular-nums;
+}
+.relationship-table td:last-child{
+  white-space:nowrap;
+  color:#41464b;
+}
+@media(max-width:700px){
+  .relationship-table{font-size:11px;min-width:1000px}
+  .relationship-table th,.relationship-table td{padding:8px 7px}
+}
