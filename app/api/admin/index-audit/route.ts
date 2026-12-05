@@ -66,7 +66,7 @@ export async function GET(req: NextRequest) {
       });
       const sourceDateMismatches = official.filter((point) =>
         storedByDate.get(point.date)?.[sourceDateField] !== point.date);
-      const extra = [...storedByDate.keys()].filter((date) => !officialDates.has(date));
+      const extra = [...storedByDate.entries()]\n        .filter(([date, row]) => !officialDates.has(date) && row?.[closeField] != null)\n        .map(([date]) => date);
       return {
         officialCount: official.length,
         storedCount: official.filter((point) => storedByDate.get(point.date)?.[closeField] != null).length,
