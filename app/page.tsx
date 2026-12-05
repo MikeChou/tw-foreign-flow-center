@@ -70,6 +70,7 @@ type HistoryPayload = {
 
 type HistoryRow = {
   trade_date: string;
+  indexAnchorOnly?: boolean;
   overall: string;
   score: number | null;
   payload?: HistoryPayload;
@@ -373,7 +374,10 @@ export default function Home() {
   }, [refreshAll]);
 
   const selectedOption = TREND_OPTIONS.find((option) => option.key === trendKey) ?? TREND_OPTIONS[0];
-  const visibleRows = useMemo(() => history.slice(-range), [history, range]);
+  const visibleRows = useMemo(
+    () => history.filter((row) => !row.indexAnchorOnly).slice(-range),
+    [history, range],
+  );
 
   const series = useMemo(
     () =>
@@ -1204,7 +1208,7 @@ export default function Home() {
                 <div className="muted">依官方來源資料日期配對，觀察籌碼與指數報酬是否具有線性關聯。</div>
               </div>
               <div className="history-count">
-                <strong>{history.length}</strong>
+                <strong>{historyCount}</strong>
                 <span>筆快照</span>
               </div>
             </div>

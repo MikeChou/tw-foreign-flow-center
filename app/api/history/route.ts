@@ -109,6 +109,21 @@ export async function GET() {
     });
   }
 
+  const { data: indexAnchorRow, error: indexAnchorError } = await supabase
+    .from("market_index_history")
+    .select("trade_date, taiex_close, otc_close, taiex_source_date, otc_source_date, taiex_source, otc_source")
+    .lt("trade_date", firstDate)
+    .order("trade_date", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (indexAnchorError) {
+    console.error("[history] Previous official index anchor query failed.", {
+      message: indexAnchorError.message,
+      code: indexAnchorError.code,
+    });
+  }
+
   const indexByDate = new Map<string, any>(
     (indexRows ?? []).map((row: any) => [row.trade_date, row]),
   );
@@ -155,10 +170,39 @@ export async function GET() {
     lastDate: rows[rows.length - 1]?.trade_date ?? null,
   });
 
+  const anchor = indexAnchorRow ? {
+    trade_date: indexAnchorRow.trade_date,
+    overall: "unavailable",
+    score: null,
+    indexAnchorOnly: true,
+    payload: {
+      score: null,
+      overall: "unavailable",
+      indexAnchorOnly: true,
+      marketIndex: {
+        value: indexAnchorRow.taiex_close === null ? null : Number(indexAnchorRow.taiex_close),
+        asOf: indexAnchorRow.taiex_source_date,
+        unit: "點",
+        source: indexAnchorRow.taiex_source ?? "TWSE official daily index archive",
+        note: "僅作為第一個研究交易日前一交易日的指數報酬計算錨點，不計入外資快照。",
+        signal: "neutral",
+      },
+      otcMarketIndex: {
+        value: indexAnchorRow.otc_close === null ? null : Number(indexAnchorRow.otc_close),
+        asOf: indexAnchorRow.otc_source_date,
+        unit: "點",
+        source: indexAnchorRow.otc_source ?? "TPEx official OTC index archive",
+        note: "僅作為第一個研究交易日前一交易日的指數報酬計算錨點，不計入外資快照。",
+        signal: "neutral",
+      },
+    },
+  } : null;
+  const outputRows = anchor ? [anchor, ...rows] : rows;
+
   return NextResponse.json({
     configured: true,
     count: rows.length,
-    rows,
+    rows: outputRows,
     independentMarketHistory: true,
     marketHistoryWarning: null,
   }, { headers: { "Cache-Control": "no-store" } });
