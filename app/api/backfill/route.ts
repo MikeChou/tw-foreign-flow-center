@@ -252,7 +252,10 @@ function fetchTaifexNet(html: string, iso: string): number {
     const netOpenInterest = number(cells[finiIndex + 11]);
     if (netOpenInterest !== null) return netOpenInterest;
   }
-  throw new Error("TAIFEX 指定日期找不到 TX／FINI 未平倉淨口數");
+  const diagnosticRows = rows.map((htmlRow) =>
+    (htmlRow.match(/<t[dh]\b[^>]*>[\s\S]*?<\/t[dh]>/gi) ?? []).map(htmlText)
+  ).filter((cells) => cells.some((cell) => /FINI|Foreign Investors|^TX$|^TE$|^MTX$/i.test(cell)));
+  throw new Error(`TAIFEX 指定日期找不到 TX／FINI 未平倉淨口數；date=${dateMatch?.[0] ?? "未辨識"}；trRows=${rows.length}；關鍵列=${JSON.stringify(diagnosticRows.slice(0, 8))}`);
 }
 
 async function fetchFutures(iso: string): Promise<number> {
