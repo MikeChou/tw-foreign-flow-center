@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { fetchLatestOfficialIndexCloses } from "@/lib/market-index";
 import {
   buildSnapshot,
   isSnapshotReadyForDailyArchive,
@@ -30,6 +31,49 @@ export async function GET(req: NextRequest) {
     const supabase = createClient(url, key, { auth: { persistSession: false } });
     const marketArchives: Array<Record<string, unknown>> = [];
     const marketArchiveErrors: Array<Record<string, unknown>> = [];
+
+    // Keep the independent official index archive current as well as backfilled.
+    // TWSE and TPEx may publish on different source dates, so each series is
+    // merged into its own date row without clearing the other market's value.
+    const indexArchives: Array<Record<string, unknown>> = [];
+    const latestIndices = await fetchLatestOfficialIndexCloses();
+    for (const item of [
+      { market: "TWSE", point: latestIndices.taiex, valueColumn: "taiex_close", dateColumn: "taiex_source_date", sourceColumn: "taiex_source", source: "TWSE MI_5MINS_HIST" },
+      { market: "TPEx", point: latestIndices.otc, valueColumn: "otc_close", dateColumn: "otc_source_date", sourceColumn: "otc_source", source: "TPEx indexInfo/inx" },
+    ] as const) {
+      if (!item.point) {
+        indexArchives.push({ market: item.market, saved: false, reason: "官方來源目前沒有可用的最新收盤資料。" });
+        continue;
+      }
+      const { data: oldIndex, error: indexReadError } = await supabase
+        .from("market_index_history").select("*")
+        .eq("trade_date", item.point.date).maybeSingle();
+      if (indexReadError) {
+        marketArchiveErrors.push({ market: item.market, tradeDate: item.point.date, error: indexReadError.message, code: indexReadError.code });
+        continue;
+      }
+      const indexRow: Record<string, unknown> = {
+        trade_date: item.point.date,
+        taiex_close: oldIndex?.taiex_close ?? null,
+        otc_close: oldIndex?.otc_close ?? null,
+        taiex_source_date: oldIndex?.taiex_source_date ?? null,
+        otc_source_date: oldIndex?.otc_source_date ?? null,
+        taiex_source: oldIndex?.taiex_source ?? null,
+        otc_source: oldIndex?.otc_source ?? null,
+        fetched_at: snap.fetchedAt,
+      };
+      indexRow[item.valueColumn] = item.point.close;
+      indexRow[item.dateColumn] = item.point.date;
+      indexRow[item.sourceColumn] = item.source;
+      const { error: indexWriteError } = await supabase.from("market_index_history").upsert(
+        indexRow, { onConflict: "trade_date" },
+      );
+      if (indexWriteError) {
+        marketArchiveErrors.push({ market: item.market, tradeDate: item.point.date, error: indexWriteError.message, code: indexWriteError.code });
+        continue;
+      }
+      indexArchives.push({ market: item.market, tradeDate: item.point.date, close: item.point.close, saved: true });
+    }
 
     // Each market is saved by its own official source date. A missing OTC
     // response never blocks the listed market's archive, and vice versa.
@@ -74,7 +118,7 @@ export async function GET(req: NextRequest) {
         reason: "上市現貨與台指期尚未取得同一交易日；個別市場快照已分開處理。",
         listedDate: snap.foreignCashNetShares.asOf,
         futuresDate: snap.futuresNetOi.asOf,
-        marketArchives, marketArchiveErrors,
+        marketArchives, marketArchiveErrors, indexArchives,
       }, { status: marketArchiveErrors.length ? 207 : 200 });
     }
 
@@ -85,7 +129,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({
         ok: false, coreSaved: false,
         error: "無法檢查同日核心快照，為避免覆蓋較完整資料，本次未寫入。",
-        marketArchives, marketArchiveErrors,
+        marketArchives, marketArchiveErrors, indexArchives,
       }, { status: 503 });
     }
     if (existing?.payload && shouldPreserveExistingSnapshot(existing.payload, snap)) {
@@ -102,14 +146,14 @@ export async function GET(req: NextRequest) {
     if (coreWriteError) {
       return NextResponse.json({
         ok: false, coreSaved: false, error: coreWriteError.message, code: coreWriteError.code,
-        marketArchives, marketArchiveErrors,
+        marketArchives, marketArchiveErrors, indexArchives,
       }, { status: 500 });
     }
     return NextResponse.json({
       ok: marketArchiveErrors.length === 0,
       partial: marketArchiveErrors.length > 0,
       coreSaved: true, tradeDate: snap.tradeDate, overall: snap.overall, score: snap.score,
-      fetchedAt: snap.fetchedAt, marketArchives, marketArchiveErrors,
+      fetchedAt: snap.fetchedAt, marketArchives, marketArchiveErrors, indexArchives,
     }, { status: marketArchiveErrors.length ? 207 : 200 });
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : "排程執行失敗";
