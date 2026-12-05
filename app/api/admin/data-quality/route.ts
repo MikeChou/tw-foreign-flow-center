@@ -159,8 +159,49 @@ export async function GET(req: NextRequest) {
 
     const marketSummary = ["上市", "上櫃"].map((market) => {
       const rows = markets.filter((row) => row.market === market);
-      const unavailable = rows.filter((row) => row.flow_status !== "available").length;
-      return { market, total: rows.length, available: rows.length - unavailable, unavailable };
+      const marketDateSet = new Set(rows.map((row) => row.trade_date));
+      const missingDates = core
+        .filter((row) => !marketDateSet.has(row.trade_date))
+        .map((row) => row.trade_date);
+      const unavailableDates = rows
+        .filter((row) => row.flow_status !== "available")
+        .map((row) => row.trade_date);
+      const quoteUnavailable = rows.filter((row) => row.quote_status !== "available").length;
+
+      if (missingDates.length) {
+        totalWarnings += missingDates.length;
+        totalIssues += missingDates.length;
+        if (issues.length < 200) issues.push({
+          code: "MARKET_SNAPSHOT_MISSING",
+          severity: "warning",
+          market,
+          count: missingDates.length,
+          dates: missingDates.slice(0, 50),
+          detail: "核心交易日缺少對應的上市／上櫃籌碼快照。",
+        });
+      }
+      if (unavailableDates.length) {
+        totalWarnings += unavailableDates.length;
+        totalIssues += unavailableDates.length;
+        if (issues.length < 200) issues.push({
+          code: "MARKET_FLOW_UNAVAILABLE",
+          severity: "warning",
+          market,
+          count: unavailableDates.length,
+          dates: unavailableDates.slice(0, 50),
+          detail: "該市場當日籌碼流量不可用；報價完整度另行統計，不以報價缺失代替籌碼缺失。",
+        });
+      }
+
+      return {
+        market,
+        total: rows.length,
+        available: rows.length - unavailableDates.length,
+        unavailable: unavailableDates.length,
+        missingSnapshots: missingDates.length,
+        quoteAvailable: rows.length - quoteUnavailable,
+        quoteUnavailable,
+      };
     });
 
     if (indexOnlyDates.length) {
