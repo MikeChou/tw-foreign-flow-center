@@ -72,17 +72,32 @@ async function mockFetch(input) {
     return response({ date, fields, data: [rowA, rowB] });
   }
 
-  if (url.pathname.endsWith("/FMTQIK")) {
+  if (url.pathname.endsWith("/MI_5MINS_HIST")) {
     const rocPrefix = currentRocDate.slice(0, 3);
     const month = currentRocDate.slice(3, 5);
     const day = currentRocDate.slice(5, 7);
     return response({
       date,
-      fields: ["日期", "成交股數", "成交金額", "成交筆數", "發行量加權股價指數", "漲跌點數"],
+      fields: ["日期", "開盤指數", "最高指數", "最低指數", "收盤指數"],
       data: [
-        [`${rocPrefix}/${month}/01`, "1,000", "10,000", "100", "27,500.00", "-50.00"],
-        [`${rocPrefix}/${month}/${day}`, "2,000", "20,000", "200", "28,000.00", "100.00"],
+        [`${rocPrefix}/${month}/01`, "27,400.00", "27,600.00", "27,300.00", "27,500.00"],
+        [`${rocPrefix}/${month}/${day}`, "27,800.00", "28,100.00", "27,700.00", "28,000.00"],
       ],
+    });
+  }
+
+  if (url.pathname.endsWith("/indexInfo/inx")) {
+    const rocPrefix = currentRocDate.slice(0, 3);
+    const month = currentRocDate.slice(3, 5);
+    const day = currentRocDate.slice(5, 7);
+    return response({
+      tables: [{
+        fields: ["日期", "開市", "最高", "最低", "收市"],
+        data: [
+          [`${rocPrefix}/${month}/01`, "250.00", "252.00", "249.00", "251.00"],
+          [`${rocPrefix}/${month}/${day}`, "252.00", "255.00", "251.00", "254.00"],
+        ],
+      }],
     });
   }
 
@@ -395,7 +410,11 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(matching.marginShortBalance.value, 300);
   assert.equal(matching.marginShortBalance.unit, "張");
   assert.equal(matching.marketIndex.value, 28000);
-  assert.equal(matching.marketIndex.asOf, expectedDate, "market index date must come from the matching FMTQIK row");
+  assert.equal(matching.marketIndex.asOf, expectedDate, "market index date must come from the exact TWSE monthly row");
+  assert.equal(matching.marketIndex.source, "TWSE TAIEX/MI_5MINS_HIST");
+  assert.equal(matching.otcMarketIndex.value, 254);
+  assert.equal(matching.otcMarketIndex.asOf, expectedDate, "OTC index date must come from the exact TPEx monthly row");
+  assert.equal(matching.otcMarketIndex.source, "TPEx indexInfo/inx");
   assert.equal(matching.score, 67, "two bullish cash markets and one bearish futures market score 67");
   assert.equal(matching.overall, "bullish");
 
