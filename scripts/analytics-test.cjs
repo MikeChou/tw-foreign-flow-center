@@ -286,7 +286,7 @@ const mismatchedOtcHistory = relationshipHistory.map((row, index) => ({
     ...row.payload,
     otcMarketIndex: {
       value: row.payload.otcMarketIndex.value,
-      asOf: new Date(Date.UTC(2026, 2, index + 2)).toISOString().slice(0, 10),
+      asOf: new Date(Date.UTC(2026, 2, index + 102)).toISOString().slice(0, 10),
     },
   },
 }));
