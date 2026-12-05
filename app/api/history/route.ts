@@ -90,7 +90,6 @@ export async function GET() {
   console.info("[history] Core snapshot query completed.", {
     rowCount: coreRows?.length ?? 0,
     dates: (coreRows ?? []).map((row: any) => row.trade_date),
-    error: coreError?.message ?? null,
   });
 
   const independent = marketRows ?? [];
