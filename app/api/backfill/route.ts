@@ -58,17 +58,41 @@ function signal(value: number | null): string {
   return value === null ? "unavailable" : value > 0 ? "bullish" : value < 0 ? "bearish" : "neutral";
 }
 
+async function requestFollowingRedirects(
+  url: string,
+  headers: Record<string, string>,
+  timeout: number,
+): Promise<Response> {
+  let currentUrl = url;
+  for (let hop = 0; hop <= 5; hop++) {
+    const response = await fetch(currentUrl, {
+      headers,
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeout),
+    });
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+    const location = response.headers.get("location");
+    if (!location) {
+      throw new Error(`HTTP ${response.status} redirect without Location; url=${response.url || currentUrl}`);
+    }
+    currentUrl = new URL(location, currentUrl).toString();
+  }
+  throw new Error("HTTP redirect limit exceeded");
+}
+
 async function requestJson(url: string, headers: Record<string, string> = {}, timeout = 14000): Promise<any> {
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const response = await fetch(url, {
-        headers: { "User-Agent": UA, Accept: "application/json,text/plain,*/*", ...headers },
-        cache: "no-store",
-        signal: AbortSignal.timeout(timeout),
-      });
+      const response = await requestFollowingRedirects(
+        url,
+        { "User-Agent": UA, Accept: "application/json,text/plain,*/*", ...headers },
+        timeout,
+      );
       if (!response.ok) {
-        const error = new Error(`HTTP ${response.status}`);
+        const location = response.headers.get("location");
+        const error = new Error(`HTTP ${response.status}${location ? ` Location=${location}` : ""}`);
         if (response.status < 500 && response.status !== 429) throw error;
         lastError = error;
       } else {
@@ -78,7 +102,7 @@ async function requestJson(url: string, headers: Record<string, string> = {}, ti
       if (error instanceof Error && /^HTTP 4(?!29)/.test(error.message)) throw error;
       lastError = error;
     }
-    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
   }
   throw lastError instanceof Error ? lastError : new Error("JSON 來源連線失敗");
 }
@@ -87,13 +111,14 @@ async function requestText(url: string, headers: Record<string, string> = {}, ti
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const response = await fetch(url, {
-        headers: { "User-Agent": UA, Accept: "text/html,application/xhtml+xml,*/*", ...headers },
-        cache: "no-store",
-        signal: AbortSignal.timeout(timeout),
-      });
+      const response = await requestFollowingRedirects(
+        url,
+        { "User-Agent": UA, Accept: "text/html,application/xhtml+xml,*/*", ...headers },
+        timeout,
+      );
       if (!response.ok) {
-        const error = new Error(`HTTP ${response.status}`);
+        const location = response.headers.get("location");
+        const error = new Error(`HTTP ${response.status}${location ? ` Location=${location}` : ""}`);
         if (response.status < 500 && response.status !== 429) throw error;
         lastError = error;
       } else {
@@ -103,7 +128,7 @@ async function requestText(url: string, headers: Record<string, string> = {}, ti
       if (error instanceof Error && /^HTTP 4(?!29)/.test(error.message)) throw error;
       lastError = error;
     }
-    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+    if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
   }
   throw lastError instanceof Error ? lastError : new Error("HTML 來源連線失敗");
 }
@@ -516,7 +541,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "請提供有效的 from/to 日期（YYYY-MM-DD）。" }, { status: 400 });
   }
   const dates = calendarDates(from, to);
-  if (dates.length > 31) return NextResponse.json({ error: "單次最多回補 31 個日曆日，請按月分批。" }, { status: 400 });
+  if (dates.length > 14) return NextResponse.json({ error: "單次最多回補 14 個日曆日，請分段執行。" }, { status: 400 });
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseKey = process.env.SUPABASE_SECRET_KEY;
   if (!supabaseUrl || !supabaseKey) return NextResponse.json({ error: "Supabase server configuration missing." }, { status: 503 });
@@ -525,7 +550,7 @@ export async function GET(req: NextRequest) {
   const industryMaps = await fetchIndustryMap();
   const summary = { examinedCalendarDays: dates.length, tradingDays: 0, coreInserted: 0, corePreserved: 0, marketInserted: 0, marketPreserved: 0, nonTradingDays: 0, partialDays: 0, errors: [] as Array<{ date: string; error: string }> };
 
-  await mapConcurrent(dates, 4, async (date) => {
+  await mapConcurrent(dates, 2, async (date) => {
     try {
       const [listedResult, otcResult, futuresResult, sblResult, marginResult, indexResult] = await Promise.allSettled([
         fetchListedCash(date),
