@@ -6,7 +6,7 @@ import type { ForeignFlowBreadth, ForeignMarketFlowSnapshot, ForeignSectorFlow, 
 import { buildStrategyBrief } from "@/lib/strategy";
 import {
   analyzeCashFuturesAlignment,
-  analyzeHistoricalRelationships,
+  analyzeSixIndicatorIndexRelationships,
   backtestAlignedCashFuturesSignals,
   countRecentDirections,
   hasRepeatedIndexCloseValues,
@@ -62,6 +62,7 @@ type HistoryPayload = {
   securitiesLendingSellBalance?: HistoryMetric;
   marginShortBalance?: HistoryMetric;
   marketIndex?: HistoryMetric;
+  otcMarketIndex?: HistoryMetric;
   foreignFlowBreadth?: { asOf?: string | null };
   foreignMarketFlows?: HistoryMarketFlow[];
   foreignSectorFlows?: ForeignSectorFlow[];
@@ -85,6 +86,7 @@ type DashboardData = {
   securitiesLendingSellBalance: Metric;
   marginShortBalance: Metric;
   marketIndex: Metric;
+  otcMarketIndex: Metric;
   foreignFlowBreadth?: ForeignFlowBreadth;
   foreignMarketFlows?: ForeignMarketFlowSnapshot[];
   topForeignBuys?: ForeignStockFlow[];
@@ -106,7 +108,8 @@ type TrendKey =
   | "futuresNetOi"
   | "securitiesLendingSellBalance"
   | "marginShortBalance"
-  | "marketIndex";
+  | "marketIndex"
+  | "otcMarketIndex";
 
 type TrendOption = {
   key: TrendKey;
@@ -188,8 +191,17 @@ const TREND_OPTIONS: TrendOption[] = [
     unit: "點",
     divisor: 1,
     digits: 2,
-    description: "證交所集中市場加權指數收盤值；依該指標自己的資料日期呈現。",
+    description: "證交所集中市場加權指數收盤值；依官方歷史資料的實際交易日期呈現。",
     color: "#65d4dc",
+  },
+  {
+    key: "otcMarketIndex",
+    label: "櫃買指數",
+    unit: "點",
+    divisor: 1,
+    digits: 2,
+    description: "櫃買中心櫃買指數收盤值；依官方歷史資料的實際交易日期呈現。",
+    color: "#b28bff",
   },
 ];
 
@@ -401,12 +413,22 @@ export default function Home() {
   const lendingMomentum = summarizeMetricTrend(history, "securitiesLendingSellBalance", 5);
   const marginMomentum = summarizeMetricTrend(history, "marginShortBalance", 5);
   const indexMomentum = summarizeMetricTrend(history, "marketIndex", 5);
-  const indexHistorySuspect = useMemo(
-    () => hasRepeatedIndexCloseValues(history, 4),
+  const otcIndexMomentum = summarizeMetricTrend(history, "otcMarketIndex", 5);
+  const taiexHistorySuspect = useMemo(
+    () => hasRepeatedIndexCloseValues(history, 4, "marketIndex"),
     [history],
   );
-  const historicalRelationships = useMemo(
-    () => analyzeHistoricalRelationships(history, 20),
+  const otcHistorySuspect = useMemo(
+    () => hasRepeatedIndexCloseValues(history, 4, "otcMarketIndex"),
+    [history],
+  );
+  const indexHistorySuspect = trendKey === "marketIndex"
+    ? taiexHistorySuspect
+    : trendKey === "otcMarketIndex" ? otcHistorySuspect : false;
+  const taiexHistoryCount = history.filter((row) => typeof row.payload?.marketIndex?.value === "number").length;
+  const otcHistoryCount = history.filter((row) => typeof row.payload?.otcMarketIndex?.value === "number").length;
+  const sixIndicatorRelationships = useMemo(
+    () => analyzeSixIndicatorIndexRelationships(history, 20),
     [history],
   );
   const strategyBrief = useMemo(
@@ -463,6 +485,7 @@ export default function Home() {
       lending: summarizeMetricTrend(history, "securitiesLendingSellBalance", days),
       margin: summarizeMetricTrend(history, "marginShortBalance", days),
       index: summarizeMetricTrend(history, "marketIndex", days),
+      otcIndex: summarizeMetricTrend(history, "otcMarketIndex", days),
     })),
     [history],
   );
@@ -514,6 +537,7 @@ export default function Home() {
               <article><span>台指期外資淨未平倉</span><strong><DirectionArrow value={data.futuresNetOi.value} />{data.futuresNetOi.value === null ? "資料不足" : `${data.futuresNetOi.value > 0 ? "+" : ""}${data.futuresNetOi.value.toLocaleString("zh-TW")} 口`}</strong><small>{data.futuresNetOi.asOf ?? "日期未取得"}</small></article>
               <article><span>上櫃外資現貨</span><strong><DirectionArrow value={data.otcForeignCashNetShares.value} />{data.otcForeignCashNetShares.value === null ? "資料暫缺" : `${data.otcForeignCashNetShares.value > 0 ? "+" : ""}${(data.otcForeignCashNetShares.value / 100000000).toFixed(2)} 億股`}</strong><small>{data.otcForeignCashNetShares.asOf ?? "獨立來源日期未取得"}</small></article>
               <article><span>加權股價指數</span><strong>{data.marketIndex.value === null ? "資料不足" : data.marketIndex.value.toLocaleString("zh-TW", { maximumFractionDigits: 2 })}</strong><small>{data.marketIndex.asOf ?? "日期未取得"}</small></article>
+              <article><span>櫃買指數</span><strong>{data.otcMarketIndex.value === null ? "資料不足" : data.otcMarketIndex.value.toLocaleString("zh-TW", { maximumFractionDigits: 2 })}</strong><small>{data.otcMarketIndex.asOf ?? "日期未取得"}</small></article>
             </div>
             <div className={`brief-alignment ${coreDatesAligned ? cashFuturesAlignment.tone : "unavailable"}`}>
               <div><span>核心方向｜上市現貨 × 台指期</span><strong>{coreDatesAligned ? cashFuturesAlignment.title : "現貨與期貨日期未對齊，暫不判讀"}</strong><p>{coreDatesAligned ? cashFuturesAlignment.detail : `上市現貨：${data.foreignCashNetShares.asOf ?? "未取得"}；台指期：${data.futuresNetOi.asOf ?? "未取得"}。日期一致後再比較。`}</p></div>
@@ -561,7 +585,8 @@ export default function Home() {
             <MetricCard title="外資臺股期貨淨未平倉" m={data.futuresNetOi} desc="大台臺股期貨淨口數；負數代表淨空單。" />
             <MetricCard title="全市場借券賣出餘額" m={data.securitiesLendingSellBalance} desc="借券後實際賣出、尚未回補的市場餘額；不是外資專屬。" />
             <MetricCard title="上市市場融券餘額" m={data.marginShortBalance} desc="一般融券餘額總量；不代表外資融券部位。" />
-            <MetricCard title="加權股價指數" m={data.marketIndex} desc="證交所集中市場加權指數收盤值。" />
+            <MetricCard title="加權股價指數" m={data.marketIndex} desc="證交所集中市場加權指數官方收盤值。" />
+            <MetricCard title="櫃買指數" m={data.otcMarketIndex} desc="櫃買中心櫃買指數官方收盤值。" />
           </section>
 
           <section className="section panel strategy-intelligence-panel">
@@ -1145,15 +1170,23 @@ export default function Home() {
               </article>
               <article className="momentum-card">
                 <span className="momentum-label">加權指數區間變化</span>
-                <strong>{indexHistorySuspect
+                <strong>{taiexHistorySuspect
                   ? "暫停計算"
                   : indexMomentum.percentChange === null
                     ? "尚待更多資料"
                     : `${indexMomentum.percentChange > 0 ? "+" : ""}${indexMomentum.percentChange.toFixed(2)}%`}</strong>
-                <small>{indexHistorySuspect ? "歷史資料待補正" : sampleRangeText(indexMomentum)}</small>
-                <p>{indexHistorySuspect
-                  ? "舊版指數快照有日期配對錯誤；補正完成後才恢復計算。"
-                  : "以所選區間第一筆至最後一筆指數計算漲跌幅；資料日期以指數來源為準。"}</p>
+                <small>{taiexHistorySuspect ? "歷史資料待補正" : sampleRangeText(indexMomentum)}</small>
+                <p>{taiexHistorySuspect ? "指數歷史資料品質檢查未通過。" : "以官方收盤指數的首末兩筆計算區間漲跌幅。"}</p>
+              </article>
+              <article className="momentum-card">
+                <span className="momentum-label">櫃買指數區間變化</span>
+                <strong>{otcHistorySuspect
+                  ? "暫停計算"
+                  : otcIndexMomentum.percentChange === null
+                    ? "尚待更多資料"
+                    : `${otcIndexMomentum.percentChange > 0 ? "+" : ""}${otcIndexMomentum.percentChange.toFixed(2)}%`}</strong>
+                <small>{otcHistorySuspect ? "歷史資料待補正" : sampleRangeText(otcIndexMomentum)}</small>
+                <p>{otcHistorySuspect ? "指數歷史資料品質檢查未通過。" : "以官方收盤指數的首末兩筆計算區間漲跌幅。"}</p>
               </article>
             </div>
 
@@ -1178,41 +1211,48 @@ export default function Home() {
 
             <div className="relationship-method">
               <strong>配對規則</strong>
-              <span>現貨與期貨訊號必須按相同來源日期配對；當日報酬使用指數前一筆資料日比較，下一交易日報酬使用訊號日之後的下一筆指數資料日。期貨變化只在相鄰指數資料日均有期貨數值時才納入。</span>
+              <span>上市現貨對照加權指數，上櫃現貨對照櫃買指數；上市＋上櫃合計及期貨、借券、融券變化則分別對照兩個指數。三種期間為訊號同日、下一個實際交易日、未來五個實際交易日。期貨淨未平倉、借券賣出餘額、融券餘額使用當日餘額減前一個交易日餘額；所有配對都依官方資料日期精確比對，不補值、不跨日配對。</span>
             </div>
 
-{indexHistorySuspect ? (
+            {(taiexHistoryCount === 0 || otcHistoryCount === 0 || taiexHistorySuspect || otcHistorySuspect) ? (
               <div className="critical-risk index-data-warning">
-                <strong>歷史籌碼與大盤相關性暫停顯示</strong>
-                <span>目前歷史指數曾將每月第一個交易日的收盤值重複寫入其他交易日，會扭曲同日及後續報酬。新版已修正擷取程式；舊資料補正完成前，不顯示相關係數或樣本結論。</span>
+                <strong>指數歷史資料尚未完全就緒</strong>
+                <span>加權指數有效資料 {taiexHistoryCount} 筆；櫃買指數有效資料 {otcHistoryCount} 筆。歷史補正完成前，相關係數以有效配對樣本計算，未達 20 組不顯示係數。</span>
               </div>
-            ) : (
-            <div className="correlation-grid">
-              {historicalRelationships.map((relationship) => (
-                <article className="correlation-card" key={relationship.key}>
-                  <div className="correlation-card-title">{relationship.label}</div>
-                  <div className="correlation-main">
-                    <strong className={relationship.coefficient === null ? "" : relationship.coefficient > 0 ? "correlation-positive" : relationship.coefficient < 0 ? "correlation-negative" : ""}>
-                      {relationship.coefficient === null
-                        ? "待累積樣本"
-                        : `r = ${relationship.coefficient.toFixed(3)}`}
-                    </strong>
-                    <span>{relationship.count} / {relationship.minimumSamples} 組</span>
-                  </div>
-                  <div className="correlation-dates">
-                    {relationship.fromDate
-                      ? `${relationship.fromDate} 至 ${relationship.toDate}`
-                      : "尚無有效日期配對"}
-                  </div>
-                  <p>{correlationText(relationship)}</p>
-                </article>
-              ))}
+            ) : null}
+
+            <div className="table-scroll relationship-table-wrap">
+              <table className="relationship-table">
+                <thead>
+                  <tr>
+                    <th>籌碼指標</th>
+                    <th>比較指數</th>
+                    <th>報酬期間</th>
+                    <th>樣本數</th>
+                    <th>Pearson</th>
+                    <th>Spearman</th>
+                    <th>配對日期</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sixIndicatorRelationships.map((result) => (
+                    <tr key={result.key}>
+                      <td>{result.indicator}</td>
+                      <td>{result.benchmark}</td>
+                      <td>{result.horizon}</td>
+                      <td>{result.count} / {result.minimumSamples}</td>
+                      <td>{result.pearson === null ? "待累積樣本" : result.pearson.toFixed(3)}</td>
+                      <td>{result.spearman === null ? "待累積樣本" : result.spearman.toFixed(3)}</td>
+                      <td>{result.fromDate ? `${result.fromDate} 至 ${result.toDate}` : "尚無有效日期配對"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-            )}
 
             <div className="relationship-warning">
               <strong>重要限制</strong>
-              <span>至少 20 組配對才顯示 Pearson 相關係數；20 組僅是初步探索門檻，不代表統計結論可靠。相關不等於因果，也不代表可據此預測下一交易日漲跌。後續會隨樣本累積再評估更長期間、顯著性與樣本外回測。</span>
+              <span>至少 20 組有效配對才顯示 Pearson 與 Spearman 係數；20 組只是初步探索門檻，不代表統計結論可靠。相關不等於因果，也不代表可據此預測漲跌。期貨、借券、融券採餘額日變化，不採餘額絕對水準。</span>
             </div>
           </section>
 
