@@ -88,7 +88,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       auditType: "official_monthly_range_read_only",
       status: reports.some(r => r.status === "differences_found") ? "differences_found" : "matched",
-      range: { start: params.get("year") ? monthText(Number(params.get("year")), Number(params.get("month"))) : "2023-12",
+      range: { start: monthText(Number(params.get("year") ?? "2023"), Number(params.get("month") ?? "12")),
         end: monthText(endYear, endMonth) },
       processedMonths: reports.length, complete,
       nextCursor: complete ? null : { year, month },
