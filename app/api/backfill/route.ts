@@ -208,7 +208,7 @@ function parseTpexRows(raw: any, iso: string): Stock[] {
   const reportedDate = raw?.date ?? raw?.Date ?? raw?.tables?.[0]?.date;
   if (reportedDate) {
     const value = String(reportedDate);
-    const acceptableDates = [iso, iso.replace(/-/g, "/"), rocDate(iso)];
+    const acceptableDates = [iso, iso.replace(/-/g, "/"), iso.replace(/-/g, ""), rocDate(iso), rocDate(iso).replace(/\//g, "")];
     if (!acceptableDates.some((dateValue) => value.includes(dateValue))) {
       throw new Error(`TPEx 回傳日期不符：${reportedDate}`);
     }
