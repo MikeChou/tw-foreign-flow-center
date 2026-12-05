@@ -216,8 +216,8 @@ function parseTpexRows(raw: any, iso: string): Stock[] {
 }
 
 async function fetchOtcCash(iso: string): Promise<{ stocks: Stock[]; total: number }> {
-  // TPEx historical legacy endpoint expects Gregorian YYYY/MM/DD in the
-  // request, while dates inside returned rows may be displayed as ROC years.
+  // TPEx historical legacy endpoint expects ROC YYYY/MM/DD (URL-encoded).
+  // Returned rows may display the same date in ROC format.
   const date = encodeURIComponent(rocDate(iso));
   const url = `${TPEX_HISTORICAL}?type=Daily&sect=EW&date=${date}&id=&response=json`;
   const raw = await requestJson(url, { Referer: "https://www.tpex.org.tw/", Origin: "https://www.tpex.org.tw" });
