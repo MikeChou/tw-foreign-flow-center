@@ -50,7 +50,7 @@ function rocDate(iso: string): string {
 }
 
 function isStockCode(value: unknown): boolean {
-  return /^[1-9]\\d{3}$/.test(String(value ?? "").trim());
+  return /^[1-9]\d{3}$/.test(String(value ?? "").trim());
 }
 
 function signal(value: number | null): string {
@@ -92,7 +92,7 @@ function tableOf(raw: any, minFields = 1): { fields: string[]; data: any[][] } |
 
 function findField(fields: string[], includes: string[], excludes: string[] = []): number {
   return fields.findIndex((field) => {
-    const value = field.replace(/\\s+/g, "");
+    const value = field.replace(/\s+/g, "");
     return includes.every((part) => value.includes(part)) && excludes.every((part) => !value.includes(part));
   });
 }
@@ -125,7 +125,7 @@ async function fetchListedCash(iso: string): Promise<{ stocks: Stock[]; total: n
 
 function objectValue(row: Record<string, unknown>, predicate: (key: string) => boolean): unknown {
   for (const [key, value] of Object.entries(row)) {
-    if (predicate(key.toLowerCase().replace(/\\s+/g, " "))) return value;
+    if (predicate(key.toLowerCase().replace(/\s+/g, " "))) return value;
   }
   return undefined;
 }
@@ -140,7 +140,7 @@ function parseTpexRows(raw: any, iso: string): Stock[] {
     const codeIx = findField(fields, ["代號"]);
     const nameIx = findField(fields, ["名稱"]);
     const isForeignShareColumn = (field: string) => {
-      const value = field.replace(/\\s+/g, "");
+      const value = field.replace(/\s+/g, "");
       return (value.includes("外陸資") || value.includes("外資及陸資") || value.toLowerCase().includes("foreign"))
         && value.includes("股數") && !value.includes("外資自營商");
     };
@@ -212,26 +212,26 @@ async function fetchOtcCash(iso: string): Promise<{ stocks: Stock[]; total: numb
 
 function htmlText(value: string): string {
   return value
-    .replace(/<script[\\s\\S]*?<\\/script>/gi, " ")
-    .replace(/<style[\\s\\S]*?<\\/style>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;|&#160;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
-    .replace(/&#(\\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
-    .replace(/\\s+/g, " ")
+    .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
+    .replace(/\s+/g, " ")
     .trim();
 }
 
 function fetchTaifexNet(html: string, iso: string): number {
-  const dateText = htmlText((html.match(/Date:\\s*<[^>]+>([^<]+)/i) ?? [])[1] ?? "");
+  const dateText = htmlText((html.match(/Date:\s*<[^>]+>([^<]+)/i) ?? [])[1] ?? "");
   if (dateText && !dateText.includes(iso.replace(/-/g, "/"))) {
     throw new Error(`TAIFEX 回傳日期不符：${dateText}`);
   }
-  const rows = html.match(/<tr\\b[^>]*>[\\s\\S]*?<\\/tr>/gi) ?? [];
+  const rows = html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi) ?? [];
   let contract = "";
   for (const htmlRow of rows) {
-    const cellHtml = htmlRow.match(/<t[dh]\\b[^>]*>[\\s\\S]*?<\\/t[dh]>/gi) ?? [];
+    const cellHtml = htmlRow.match(/<t[dh]\b[^>]*>[\s\S]*?<\/t[dh]>/gi) ?? [];
     const cells = cellHtml.map(htmlText);
     if (!cells.length) continue;
     if (cells.length >= 15 && cells[1] === "TX") {
@@ -301,14 +301,14 @@ async function fetchIndustryMap(): Promise<{ listed: Map<string, string>; otc: M
   if (Array.isArray(listedRaw)) {
     for (const row of listedRaw) {
       const code = String(row["公司代號"] ?? row["公司代碼"] ?? "").trim();
-      const industry = String(row["產業別"] ?? "").replace(/^\\d{2}\\s*/, "").trim();
+      const industry = String(row["產業別"] ?? "").replace(/^\d{2}\s*/, "").trim();
       if (isStockCode(code) && industry) listed.set(code, industry);
     }
   }
   if (Array.isArray(otcRaw)) {
     for (const row of otcRaw) {
       const code = String(row.SecuritiesCompanyCode ?? "").trim();
-      const industry = String(row.SecuritiesIndustryCode ?? "").replace(/^\\d{2}\\s*/, "").trim();
+      const industry = String(row.SecuritiesIndustryCode ?? "").replace(/^\d{2}\s*/, "").trim();
       if (isStockCode(code) && industry) otc.set(code, industry);
     }
   }
@@ -463,7 +463,7 @@ export async function GET(req: NextRequest) {
 
   const from = url.searchParams.get("from") ?? "";
   const to = url.searchParams.get("to") ?? "";
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(from) || !/^\\d{4}-\\d{2}-\\d{2}$/.test(to) || from > to) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) {
     return NextResponse.json({ error: "請提供有效的 from/to 日期（YYYY-MM-DD）。" }, { status: 400 });
   }
   const dates = calendarDates(from, to);
