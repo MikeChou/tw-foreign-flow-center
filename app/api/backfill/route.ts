@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
 export const dynamic = "force-dynamic";
@@ -499,9 +499,14 @@ export async function GET(req: NextRequest) {
   const token = url.searchParams.get("token") ?? "";
   // One-time backfill authorization: only the SHA-256 digest is committed.
   // The original high-entropy token is never stored in this public repository.
-  const expectedTokenHash = Buffer.from("0e284a7c7a19fa509ec02c6dcce2044b1346a98628d332ea77fb1ae4100519d0", "hex");
-  const suppliedTokenHash = createHash("sha256").update(token).digest();
-  if (!token || suppliedTokenHash.length !== expectedTokenHash.length || !timingSafeEqual(suppliedTokenHash, expectedTokenHash)) {
+  const expectedTokenHash = "0e284a7c7a19fa509ec02c6dcce2044b1346a98628d332ea77fb1ae4100519d0";
+  const suppliedTokenHash = createHash("sha256").update(token).digest("hex");
+  if (!token || suppliedTokenHash !== expectedTokenHash) {
+    console.warn("[backfill] authorization rejected", {
+      tokenPresent: Boolean(token),
+      tokenLength: token.length,
+      suppliedHashPrefix: suppliedTokenHash.slice(0, 12),
+    });
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
