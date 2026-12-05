@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { fetchOtcIndexMonth, fetchTaiwanIndexMonth, type OfficialIndexClose } from "@/lib/market-index";
@@ -76,8 +77,9 @@ function mergePoints(
 export async function GET(request:Request){
   const url=new URL(request.url);
   const expected=process.env.INDEX_BACKFILL_TOKEN;
-  const supplied=url.searchParams.get("token");
-  if(!expected || !supplied || supplied!==expected){
+  const suppliedCredential=url.searchParams.get("credential");
+  const expectedCredential=expected ? createHash("sha256").update(expected).digest("hex") : "";
+  if(!expected || !suppliedCredential || suppliedCredential!==expectedCredential){
     return NextResponse.json({error:"Unauthorized"},{status:401,headers:{"Cache-Control":"no-store"}});
   }
   const start=parseMonth(url.searchParams.get("startMonth"));
