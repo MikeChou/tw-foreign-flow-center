@@ -396,8 +396,8 @@ vm.runInNewContext(compiled, sandbox, { filename: "market.transpiled.cjs" });
   assert.equal(matching.marginShortBalance.unit, "張");
   assert.equal(matching.marketIndex.value, 28000);
   assert.equal(matching.marketIndex.asOf, expectedDate, "market index date must come from the matching FMTQIK row");
-  assert.equal(matching.score, 50);
-  assert.equal(matching.overall, "neutral");
+  assert.equal(matching.score, 67, "two bullish cash markets and one bearish futures market score 67");
+  assert.equal(matching.overall, "bullish");
 
   taifexDate = "20200101";
   const futuresMismatch = await buildSnapshot();
