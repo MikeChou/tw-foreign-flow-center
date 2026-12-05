@@ -608,3 +608,11 @@ small{color:#292d32!important;font-size:12px}
 .daily-brief-score>strong{margin-top:2px!important}
 .score-model-note{display:block!important;margin-top:4px;color:#292d32!important;font-size:11px!important;line-height:1.6}
 @media(max-width:480px){.daily-brief-score{min-width:unset}.score-model-title{font-size:13px!important}}
+
+
+/* Recurring top-100 stock lists: keep every supporting detail pure black. */
+.recurring-stock-list .persistence-row strong,
+.recurring-stock-list .persistence-row span,
+.recurring-stock-list .persistence-row small{
+  color:#000000!important;
+}

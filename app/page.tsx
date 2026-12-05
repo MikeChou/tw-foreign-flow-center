@@ -776,7 +776,7 @@ export default function Home() {
                 </article>
               </div>
               <div className="strategy-persistence-grid">
-                <article className="strategy-detail-card">
+                <article className="strategy-detail-card recurring-stock-list">
                   <h3>外資反覆列入淨買超前 100 名的個股</h3>
                   <p className="muted">個股須至少 3 個市場觀察日，且至少兩次出現在該市場淨買超前 100 名；未進榜不代表沒有買超。</p>
                   {(strategyBrief?.persistence.recurringBuys ?? []).map((stock)=>(
@@ -788,7 +788,7 @@ export default function Home() {
                   ))}
                   {!(strategyBrief?.persistence.recurringBuys.length) ? <div className="muted">尚未有個股達到重複買超上榜門檻。</div> : null}
                 </article>
-                <article className="strategy-detail-card">
+                <article className="strategy-detail-card recurring-stock-list">
                   <h3>外資反覆列入淨賣超前 100 名的個股</h3>
                   <p className="muted">依上市／上櫃各自的前 100 名榜單追蹤，不把兩市場不同日期混算。</p>
                   {(strategyBrief?.persistence.recurringSells ?? []).map((stock)=>(
