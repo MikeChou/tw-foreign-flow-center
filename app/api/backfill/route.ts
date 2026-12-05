@@ -161,66 +161,49 @@ function objectValue(row: Record<string, unknown>, predicate: (key: string) => b
 }
 
 function parseTpexRows(raw: any, iso: string): Stock[] {
-  // The legacy dailyTrade response is a table object; the parser also accepts
-  // its occasional object-row representation without silently using the latest-day OpenAPI.
-  const table = tableOf(raw, 4);
-  const stocks: Stock[] = [];
-  if (table) {
-    const fields = table.fields;
-    const codeIx = findField(fields, ["代號"]);
-    const nameIx = findField(fields, ["名稱"]);
-    const isForeignShareColumn = (field: string) => {
-      const value = field.replace(/\s+/g, "");
-      return (value.includes("外陸資") || value.includes("外資及陸資") || value.toLowerCase().includes("foreign"))
-        && value.includes("股數") && !value.includes("外資自營商");
-    };
-    const buyIx = fields.findIndex((field) => isForeignShareColumn(field) && field.includes("買進"));
-    const sellIx = fields.findIndex((field) => isForeignShareColumn(field) && field.includes("賣出"));
-    const netIx = fields.findIndex((field) => isForeignShareColumn(field) && field.includes("買賣超"));
-    if (codeIx < 0 || nameIx < 0 || (netIx < 0 && (buyIx < 0 || sellIx < 0))) {
-      throw new Error(`TPEx dailyTrade 欄位無法辨識：${fields.slice(0, 10).join("、")}`);
-    }
-    for (const row of table.data) {
-      if (!Array.isArray(row) || !isStockCode(row[codeIx])) continue;
-      const b = buyIx >= 0 ? number(row[buyIx]) : null;
-      const s = sellIx >= 0 ? number(row[sellIx]) : null;
-      const n = netIx >= 0 ? number(row[netIx]) : (b !== null && s !== null ? b - s : null);
-      if (n === null) continue;
-      stocks.push({
-        market: "上櫃",
-        code: String(row[codeIx]).trim(),
-        name: String(row[nameIx] ?? "").trim(),
-        industry: "未分類",
-        buyShares: b,
-        sellShares: s,
-        netShares: n,
-      });
-    }
-    return stocks;
+  // TPEx dailyTrade repeats the same 3 column labels for seven institutional
+  // groups. Column names are not unique. Use the published fixed positions:
+  // 2/3/4 = foreign ex-dealer buy/sell/net shares.
+  const table = tableOf(raw, 24);
+  if (!table) {
+    const data = Array.isArray(raw?.data) ? raw.data : [];
+    if (!data.length && String(raw?.stat ?? "").toLowerCase() === "ok") return [];
+    throw new Error(`TPEx dailyTrade missing 24-column detail table; keys=${Object.keys(raw ?? {}).join(",")}`);
   }
 
-  const rows = Array.isArray(raw) ? raw : Array.isArray(raw?.data) ? raw.data : [];
-  for (const row of rows) {
-    if (!row || !isStockCode(row.SecuritiesCompanyCode ?? row.Code ?? row["證券代號"])) continue;
-    const rec = row as Record<string, unknown>;
-    const buyValue = objectValue(rec, (key) => key.includes("foreign") && key.includes("buy") && key.includes("total"));
-    const sellValue = objectValue(rec, (key) => key.includes("foreign") && key.includes("sell") && key.includes("total"));
-    const netValue = objectValue(rec, (key) => key.includes("foreign") && key.endsWith("difference"));
-    const b = number(buyValue);
-    const s = number(sellValue);
-    const n = number(netValue) ?? (b !== null && s !== null ? b - s : null);
-    if (n === null) continue;
+  const stocks: Stock[] = [];
+  for (const row of table.data) {
+    if (!Array.isArray(row) || row.length < 24 || !isStockCode(row[0])) continue;
+    const buy = number(row[2]);
+    const sell = number(row[3]);
+    const net = number(row[4]);
+    const trustNet = number(row[13]);
+    const dealerSelf = number(row[16]);
+    const dealerHedge = number(row[19]);
+    const dealerTotal = number(row[22]);
+    const threeTotal = number(row[23]);
+
+    // Reject a row if the published investor-group identities do not hold.
+    // This prevents silently storing the wrong repeated buy/sell/net group.
+    if ([buy, sell, net, trustNet, dealerSelf, dealerHedge, dealerTotal, threeTotal].some((value) => value === null)) continue;
+    if (Math.abs((dealerSelf as number) + (dealerHedge as number) - (dealerTotal as number)) > 1) continue;
+    if (Math.abs((net as number) + (trustNet as number) + (dealerTotal as number) - (threeTotal as number)) > 1) continue;
+
     stocks.push({
       market: "上櫃",
-      code: String(row.SecuritiesCompanyCode ?? row.Code ?? row["證券代號"]).trim(),
-      name: String(row.CompanyName ?? row.CompanyAbbreviation ?? row["證券名稱"] ?? "").trim(),
+      code: String(row[0]).trim(),
+      name: String(row[1] ?? "").trim(),
       industry: "未分類",
-      buyShares: b,
-      sellShares: s,
-      netShares: n,
+      buyShares: buy,
+      sellShares: sell,
+      netShares: net as number,
     });
   }
-  if (stocks.length) return stocks;
+  if (!stocks.length) {
+    const first = table.data.find((row: any[]) => Array.isArray(row) && isStockCode(row[0]));
+    throw new Error(`TPEx dailyTrade rows did not pass 24-column accounting checks; rows=${table.data.length}; sample=${JSON.stringify(first ?? null)}`);
+  }
+
   const reportedDate = raw?.date ?? raw?.Date ?? raw?.tables?.[0]?.date;
   if (reportedDate) {
     const value = String(reportedDate);
@@ -229,14 +212,13 @@ function parseTpexRows(raw: any, iso: string): Stock[] {
       throw new Error(`TPEx 回傳日期不符：${reportedDate}`);
     }
   }
-  if (String(raw?.stat ?? "").toLowerCase() === "ok" || Number(raw?.totalCount ?? 0) === 0) return [];
-  throw new Error("TPEx dailyTrade 回傳格式或日期無法辨識");
+  return stocks;
 }
 
 async function fetchOtcCash(iso: string): Promise<{ stocks: Stock[]; total: number }> {
   // TPEx historical legacy endpoint expects Gregorian YYYY/MM/DD in the
   // request, while dates inside returned rows may be displayed as ROC years.
-  const date = encodeURIComponent(iso.replace(/-/g, "/"));
+  const date = encodeURIComponent(rocDate(iso));
   const url = `${TPEX_HISTORICAL}?type=Daily&sect=EW&date=${date}&id=&response=json`;
   const raw = await requestJson(url, { Referer: "https://www.tpex.org.tw/", Origin: "https://www.tpex.org.tw" });
   const stocks = parseTpexRows(raw, iso);
@@ -547,10 +529,11 @@ export async function GET(req: NextRequest) {
         summary.nonTradingDays++;
         return;
       }
-      if (listedResult.status !== "fulfilled" || futuresResult.status !== "fulfilled") {
+      if (listedResult.status !== "fulfilled" || futuresResult.status !== "fulfilled" || otcResult.status !== "fulfilled") {
         summary.partialDays++;
         const messages = [
           listedResult.status === "rejected" ? `T86: ${String(listedResult.reason?.message ?? listedResult.reason)}` : "",
+          otcResult.status === "rejected" ? `TPEx: ${String(otcResult.reason?.message ?? otcResult.reason)}` : "",
           futuresResult.status === "rejected" ? `TAIFEX: ${String(futuresResult.reason?.message ?? futuresResult.reason)}` : "",
         ].filter(Boolean);
         summary.errors.push({ date, error: messages.join(" | ") || "核心欄位不足" });
