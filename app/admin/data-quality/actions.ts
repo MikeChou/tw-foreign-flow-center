@@ -41,9 +41,17 @@ export async function runHistoryAuditBatch(formData: FormData) {
     redirect(`/admin/data-quality?historyError=${encodeURIComponent(result.error ?? "歷史核對失敗")}`);
   }
   const cursor = result.nextCursor;
+  const report = (result.reports ?? []).map((item: any) => {
+    const markets = [item.results?.taiex, item.results?.otc].filter(Boolean);
+    const counts = markets.reduce((sum: number, market: any) => sum +
+      (market.missingDates?.length ?? 0) + (market.valueDifferences?.length ?? 0) +
+      (market.sourceDateMismatches?.length ?? 0) + (market.storedOnlyDates?.length ?? 0), 0);
+    return `${item.period}:${item.status}:${counts}`;
+  }).join(";");
   const query = new URLSearchParams({
     history: result.status,
     processed: String(result.processedMonths),
+    report,
     ...(cursor ? { year: String(cursor.year), month: String(cursor.month), endYear: String(endYear), endMonth: String(endMonth) } : { complete: "1" }),
   });
   redirect(`/admin/data-quality?${query.toString()}`);
