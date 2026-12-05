@@ -529,7 +529,7 @@ export default function Home() {
               </article>
             </div>
             <div className="brief-bottom-line"><strong>跨市場整合</strong><span>{crossMarketDatesAligned ? `上市與上櫃資料均為 ${listedMarket?.asOf}，可進行合併分析。` : `上市／上櫃資料日期未對齊，分開觀察（上市：${listedMarket?.asOf ?? "未取得"}；上櫃：${otcMarket?.asOf ?? "未取得"}），不硬做合計。`}</span></div>
-            <div className="brief-bottom-line brief-risk-line"><strong>今日提醒</strong><span>{data.cautions[0] ?? "目前沒有額外資料警示；單日方向仍需累積多日確認。"}</span></div>
+            <div className={`brief-bottom-line brief-risk-line ${data.cautions.some((item) => item.includes("三項訊號均偏空")) ? "critical-risk" : ""}`}><strong>今日提醒</strong><span>{data.cautions[0] ?? "目前沒有額外資料警示；單日方向仍需累積多日確認。"}</span></div>
           </section>
           <details className="advanced-report">
             <summary><span>完整研究資料與歷史分析</span><small>借券／融券、個股排行、歷史趨勢、20／60 日、相關性與回測</small></summary>
@@ -1052,15 +1052,15 @@ export default function Home() {
               <div className="panel">
                 <h2>最近七筆新版評分快照</h2>
                 <div className="recent-direction">
-                  <div className="direction-item">
+                  <div className="direction-item direction-bullish">
                     <strong>{directionCounts.bullish}</strong>
                     <span>偏多</span>
                   </div>
-                  <div className="direction-item">
+                  <div className="direction-item direction-neutral">
                     <strong>{directionCounts.neutral}</strong>
                     <span>中性</span>
                   </div>
-                  <div className="direction-item">
+                  <div className="direction-item direction-bearish">
                     <strong>{directionCounts.bearish}</strong>
                     <span>偏空</span>
                   </div>
@@ -1284,7 +1284,7 @@ export default function Home() {
               </div>
               <div className="panel">
                 <h2>風險與解讀限制</h2>
-                {data.cautions.length ? data.cautions.map((item, index) => <div className="caution" key={index}>{item}</div>) : <div className="muted">目前無額外警示。</div>}
+                {data.cautions.length ? data.cautions.map((item, index) => <div className={`caution ${item.includes("三項訊號均偏空") ? "critical-risk" : ""}`} key={index}>{item}</div>) : <div className="muted">目前無額外警示。</div>}
               </div>
             </div>
           </section>

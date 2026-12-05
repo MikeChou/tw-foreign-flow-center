@@ -625,3 +625,72 @@ small{color:#292d32!important;font-size:12px}
 .relationship-warning * {
   color: #000000 !important;
 }
+
+
+/* Taiwan stock-market convention: bullish/up = red; bearish/down = green. */
+.bullish{
+  color:var(--red)!important;
+  background:#f6e5e4!important;
+}
+.bearish{
+  color:var(--green)!important;
+  background:#e5f0e8!important;
+}
+.brief-alignment.bullish{
+  border-left-color:var(--red)!important;
+}
+.brief-alignment.bearish{
+  border-left-color:var(--green)!important;
+}
+.brief-alignment.bullish strong{
+  color:var(--red)!important;
+}
+.brief-alignment.bearish strong{
+  color:var(--green)!important;
+}
+.strategy-card.tone-bullish h3{
+  color:var(--red)!important;
+}
+.strategy-card.tone-bearish h3{
+  color:var(--green)!important;
+}
+.flow-positive{
+  color:var(--red)!important;
+}
+.flow-negative{
+  color:var(--green)!important;
+}
+.direction-item.direction-bullish strong{
+  color:var(--red)!important;
+}
+.direction-item.direction-neutral strong{
+  color:#765300!important;
+}
+.direction-item.direction-bearish strong{
+  color:var(--green)!important;
+}
+
+/* Numeric deltas and correlation coefficients are not market-direction labels. */
+.trend-stat .delta-up,
+.trend-stat .delta-down,
+.correlation-main strong.correlation-positive,
+.correlation-main strong.correlation-negative{
+  color:#111418!important;
+}
+
+/* Reserve red for a genuinely important, three-market bearish risk alert. */
+.critical-risk{
+  color:#9f1b23!important;
+  background:#f8e6e5!important;
+  border-left-color:#b4232c!important;
+}
+.brief-risk-line.critical-risk{
+  display:block;
+  padding:10px 12px;
+  border-left:4px solid #b4232c;
+  border-radius:0 8px 8px 0;
+}
+.critical-risk strong,
+.critical-risk span{
+  color:#9f1b23!important;
+}
