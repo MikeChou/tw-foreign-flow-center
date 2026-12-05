@@ -94,9 +94,58 @@ export async function GET() {
   }
 
   const ascendingRows = [...(coreRows ?? [])].reverse();
+  const firstDate = ascendingRows[0]?.trade_date ?? "2023-12-01";
+  const { data: indexRows, error: indexError } = await supabase
+    .from("market_index_history")
+    .select("trade_date, taiex_close, otc_close, taiex_source_date, otc_source_date, taiex_source, otc_source")
+    .gte("trade_date", firstDate)
+    .order("trade_date", { ascending: true })
+    .limit(900);
+
+  if (indexError) {
+    console.error("[history] Official dual-market index history query failed.", {
+      message: indexError.message,
+      code: indexError.code,
+    });
+  }
+
+  const indexByDate = new Map<string, any>(
+    (indexRows ?? []).map((row: any) => [row.trade_date, row]),
+  );
   const rows = ascendingRows.map((row: any, index: number) => {
     const includeRankings = index >= Math.max(0, ascendingRows.length - 20);
-    return compactCoreSnapshot(row, includeRankings);
+    const compact = compactCoreSnapshot(row, includeRankings);
+    const officialIndex = indexByDate.get(row.trade_date);
+    return {
+      ...compact,
+      payload: {
+        ...compact.payload,
+        // Never fall back to the legacy index field: it was populated from
+        // the first row of the monthly response and can be a false close.
+        marketIndex: {
+          value: officialIndex?.taiex_close === null || officialIndex?.taiex_close === undefined
+            ? null : Number(officialIndex.taiex_close),
+          asOf: officialIndex?.taiex_source_date ?? null,
+          unit: "點",
+          source: officialIndex?.taiex_source ?? "TWSE official daily index archive",
+          note: officialIndex?.taiex_source_date
+            ? "由獨立官方指數歷史表提供，依交易日精確配對。"
+            : "加權指數歷史資料尚未補齊；不沿用舊快照中未可靠配對的指數欄位。",
+          signal: "neutral",
+        },
+        otcMarketIndex: {
+          value: officialIndex?.otc_close === null || officialIndex?.otc_close === undefined
+            ? null : Number(officialIndex.otc_close),
+          asOf: officialIndex?.otc_source_date ?? null,
+          unit: "點",
+          source: officialIndex?.otc_source ?? "TPEx official OTC index archive",
+          note: officialIndex?.otc_source_date
+            ? "由獨立官方指數歷史表提供，依交易日精確配對。"
+            : "櫃買指數歷史資料尚未補齊；不以其他日期的指數值代替。",
+          signal: "neutral",
+        },
+      },
+    };
   });
 
   console.info("[history] Compact history query completed.", {
