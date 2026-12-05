@@ -71,6 +71,9 @@ export async function GET(req: NextRequest) {
     ]);
 
     const issues: Array<Record<string, unknown>> = [];
+    let totalErrors = 0;
+    let totalWarnings = 0;
+    let totalIssues = 0;
     const indicatorSummary = INDICATORS.map(([id, field]) => {
       let available = 0;
       let unavailable = 0;
@@ -83,6 +86,8 @@ export async function GET(req: NextRequest) {
         if (hasValue) available += 1;
         else {
           unavailable += 1;
+          totalWarnings += 1;
+          totalIssues += 1;
           if (value !== null && value !== undefined) invalid += 1;
           if (issues.length < 200) issues.push({
             code: "INDICATOR_UNAVAILABLE",
@@ -94,6 +99,8 @@ export async function GET(req: NextRequest) {
         }
         if (metric?.asOf && metric.asOf !== row.trade_date) {
           dateMismatch += 1;
+          totalErrors += 1;
+          totalIssues += 1;
           if (issues.length < 200) issues.push({
             code: "INDICATOR_DATE_MISMATCH",
             severity: "error",
@@ -105,6 +112,8 @@ export async function GET(req: NextRequest) {
         }
         if (hasValue && !metric?.asOf) {
           dateMismatch += 1;
+          totalErrors += 1;
+          totalIssues += 1;
           if (issues.length < 200) issues.push({
             code: "INDICATOR_SOURCE_DATE_MISSING",
             severity: "error",
@@ -134,6 +143,8 @@ export async function GET(req: NextRequest) {
       ] as const) {
         if (row[field] !== null && row[field] !== undefined && row[sourceDateField] !== row.trade_date) {
           indexDateMismatch += 1;
+          totalErrors += 1;
+          totalIssues += 1;
           if (issues.length < 200) issues.push({
             code: "INDEX_SOURCE_DATE_MISMATCH",
             severity: "error",
@@ -152,24 +163,29 @@ export async function GET(req: NextRequest) {
       return { market, total: rows.length, available: rows.length - unavailable, unavailable };
     });
 
-    if (indexOnlyDates.length) issues.push({
+    if (indexOnlyDates.length) {
+      totalIssues += 1;
+      issues.push({
       code: "INDEX_ONLY_SESSIONS",
       severity: "info",
       count: indexOnlyDates.length,
       dates: indexOnlyDates,
       detail: "官方指數有資料但沒有核心籌碼快照；這是有效交易日錨點，不視為錯誤。",
     });
-    if (coreWithoutIndexDates.length) issues.push({
+    }
+    if (coreWithoutIndexDates.length) {
+      totalWarnings += coreWithoutIndexDates.length;
+      totalIssues += coreWithoutIndexDates.length;
+      issues.push({
       code: "CORE_WITHOUT_INDEX",
       severity: "warning",
       count: coreWithoutIndexDates.length,
       dates: coreWithoutIndexDates.slice(0, 50),
       detail: "核心快照缺少同日官方指數資料。",
     });
+    }
 
-    const errorCount = issues.filter((item) => item.severity === "error").length;
-    const warningCount = issues.filter((item) => item.severity === "warning").length;
-    const status = errorCount > 0 ? "failed" : warningCount > 0 ? "warning" : "passed";
+    const status = totalErrors > 0 ? "failed" : totalWarnings > 0 ? "warning" : "passed";
 
     return NextResponse.json({
       auditType: "read_only",
@@ -182,7 +198,7 @@ export async function GET(req: NextRequest) {
       },
       indicators: indicatorSummary,
       indexChecks: { sourceDateMismatch: indexDateMismatch, indexOnlySessions: indexOnlyDates, coreWithoutIndexDates },
-      issueCount: { errors: errorCount, warnings: warningCount, total: issues.length, truncated: issues.length >= 200 },
+      issueCount: { errors: totalErrors, warnings: totalWarnings, total: totalIssues, returned: issues.length, truncated: totalIssues > issues.length },
       issues,
       note: "唯讀稽核；本 API 不會修復、覆寫或刪除任何歷史資料。",
     }, { headers: { "Cache-Control": "no-store" } });
