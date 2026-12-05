@@ -79,6 +79,7 @@ export default async function DataQualityPage({ searchParams }: { searchParams?:
         <p>從 2023 年 12 月開始，每次最多執行六個月份；系統會保留續跑月份，不會修改歷史資料。</p>
         {searchParams?.historyError && <p role="alert">核對失敗：{String(searchParams.historyError)}</p>}
         {searchParams?.history && <p>最近一批：{String(searchParams.history)}，已處理 {String(searchParams.processed ?? "0")} 個月份。</p>}
+        {searchParams?.report && <p style={{ color: "#475569", fontSize: 13 }}>月份差異摘要（月份：結果：差異筆數）：{String(searchParams.report)}</p>}
         {searchParams?.complete === "1" && <p>指定期間已全部核對完成。</p>}
         <form action={runHistoryAuditBatch} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "end" }}>
           <label>起始年<input name="year" type="number" min="2010" max="2100" defaultValue={String(searchParams?.year ?? "2023")} style={{ display: "block", padding: 8, width: 100 }} /></label>
