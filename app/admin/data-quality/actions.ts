@@ -1,11 +1,17 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { headers } from "next/headers";
 
 function getBaseUrl() {
   const host = process.env.VERCEL_URL || process.env.NEXT_PUBLIC_APP_URL?.replace(/^https?:\/\//, "");
   if (!host) throw new Error("找不到目前部署網址。");
   return `https://${host}`;
+}
+
+async function requestHeaders() {
+  const incoming = await headers();
+  return { cookie: incoming.get("cookie") ?? "" };
 }
 
 function requireCronSecret() {
@@ -27,7 +33,7 @@ export async function runHistoryAuditBatch(formData: FormData) {
   url.searchParams.set("endMonth", String(endMonth));
   url.searchParams.set("limit", "6");
   const response = await fetch(url, {
-    headers: { authorization: `Bearer ${requireCronSecret()}` },
+    headers: { authorization: `Bearer ${requireCronSecret()}`, ...(await requestHeaders()) },
     cache: "no-store",
   });
   const result = await response.json();
@@ -47,7 +53,7 @@ export async function runHistoryAuditBatch(formData: FormData) {
 export async function persistCurrentAudit() {
   const response = await fetch(new URL("/api/admin/data-quality", getBaseUrl()), {
     method: "POST",
-    headers: { authorization: `Bearer ${requireCronSecret()}` },
+    headers: { authorization: `Bearer ${requireCronSecret()}`, ...(await requestHeaders()) },
     cache: "no-store",
   });
   const result = await response.json();
