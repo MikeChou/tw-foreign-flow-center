@@ -94,3 +94,29 @@
 - 已結案異常再次出現時重新開啟，清除結案時間與結案說明。
 - GitHub Actions Run #279 全部通過；Vercel Preview deployment `dpl_DK46Wtaaxjrycoji1mRxFFEDSVev` READY。
 - Preview 首頁 HTTP 200；未帶 Bearer token 呼叫品質稽核 API 與 Cron API 均回 HTTP 401。此為授權邊界測試，不等於已執行排程或已寫入異常資料。
+
+
+## Preview 授權端到端驗收（2026-12-06）
+
+### 使用者實際操作證據
+- 使用者於 2026-12-06 12:08（台灣時間）在受保護的 Preview 管理頁面執行「執行品質稽核並記錄異常」，並提供完整三頁 PDF 截圖。
+- 頁面回報：新增 3、更新 1、結案 1、失敗 0。
+- 該次執行頁面所在部署：`dpl_FnkV6ZxVnYkniLunTPpcLVoKtW1J`，commit `85082b7f4a2858853d93d1884ebdb904eb2a1e82`，Vercel READY。
+
+### Supabase 實際資料庫交叉驗證
+- `INDEX_ONLY_SESSIONS` 舊彙總列（`trade_date IS NULL`）狀態改為 `resolved`，並寫入自動結案說明及 `resolved_at`。
+- 新增三筆獨立日期列：2023-12-01、2023-12-04、2026-03-27，三筆狀態均為 `open`。
+- `INDICATOR_UNAVAILABLE`／`margin`／2023-12-26 維持 `open`，`last_seen_at` 更新。
+- 資料庫筆數及狀態與頁面回報相符：created=3、updated=1、resolved=1、failed=0。
+- 因此，畫面舊文案「自動結案尚未啟用」與實際行為不符；確認是 UI 文案錯誤，不是生命週期功能未執行。
+
+### 本次驗收後修正
+- `0e025f51e52584ba0b6c3ee5e33dcdefec2d558a`：寫入時明確設定新列 `first_seen_at`，既有列則保留原始 `first_seen_at`，避免資料庫 insert latency 造成 first_seen_at 晚於 last_seen_at。
+- `cda234253ac3f633785e306e95e8d2bd216533bb`：將結案狀態說明改為「僅完整稽核才會自動結案」。
+- GitHub Actions Run #283：Smoke test、Type check、Lint、Production build 全部成功。
+- Vercel Preview：上述兩個修正 commit 的部署均為 READY。
+
+### 驗收界線
+- 已驗證：受保護管理頁面操作、Server Action 伺服器端授權、稽核 POST、異常 upsert、逐日展開、狀態結案、資料庫交叉核對。
+- 尚未驗證：Vercel Production Cron 的實際排程觸發。Preview 不會自動執行 Production Cron；未以未授權方式繞過 SSO/CRON_SECRET。
+- Production 尚未合併、尚未部署，仍待使用者另行核准。
