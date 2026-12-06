@@ -205,27 +205,34 @@ export async function GET(req: NextRequest) {
     });
 
     if (indexOnlyDates.length) {
-      totalIssues += 1;
-      issues.push({
-      code: "INDEX_ONLY_SESSIONS",
-      severity: "info",
-      count: indexOnlyDates.length,
-      dates: indexOnlyDates,
-      detail: "官方指數有資料但沒有核心籌碼快照；這是有效交易日錨點，不視為錯誤。",
-    });
+      // Persist one dated lifecycle row per session, and count the same unit.
+      totalIssues += indexOnlyDates.length;
+      if (issues.length < 200) issues.push({
+        code: "INDEX_ONLY_SESSIONS",
+        severity: "info",
+        count: indexOnlyDates.length,
+        dates: indexOnlyDates.slice(0, 50),
+        detail: "官方指數有資料但沒有核心籌碼快照；這是有效交易日錨點，不視為錯誤。",
+      });
     }
     if (coreWithoutIndexDates.length) {
       totalWarnings += coreWithoutIndexDates.length;
       totalIssues += coreWithoutIndexDates.length;
-      issues.push({
-      code: "CORE_WITHOUT_INDEX",
-      severity: "warning",
-      count: coreWithoutIndexDates.length,
-      dates: coreWithoutIndexDates.slice(0, 50),
-      detail: "核心快照缺少同日官方指數資料。",
-    });
+      if (issues.length < 200) issues.push({
+        code: "CORE_WITHOUT_INDEX",
+        severity: "warning",
+        count: coreWithoutIndexDates.length,
+        dates: coreWithoutIndexDates.slice(0, 50),
+        detail: "核心快照缺少同日官方指數資料。",
+      });
     }
 
+    // Count dated aggregate members, not merely the number of grouped display
+    // objects. This keeps truncation honest when POST expands dates to rows.
+    const returnedIssueRows = issues.reduce((count, issue) => {
+      const dates = Array.isArray(issue.dates) ? issue.dates : [];
+      return count + (issue.date ? 1 : dates.length || 1);
+    }, 0);
     const status = totalErrors > 0 ? "failed" : totalWarnings > 0 ? "warning" : "passed";
 
     return NextResponse.json({
@@ -239,7 +246,7 @@ export async function GET(req: NextRequest) {
       },
       indicators: indicatorSummary,
       indexChecks: { sourceDateMismatch: indexDateMismatch, indexOnlySessions: indexOnlyDates, coreWithoutIndexDates },
-      issueCount: { errors: totalErrors, warnings: totalWarnings, total: totalIssues, returned: issues.length, truncated: totalIssues > issues.length },
+      issueCount: { errors: totalErrors, warnings: totalWarnings, total: totalIssues, returned: returnedIssueRows, truncated: totalIssues > returnedIssueRows },
       issues,
       note: "唯讀稽核；本 API 不會修復、覆寫或刪除任何歷史資料。",
     }, { headers: { "Cache-Control": "no-store" } });
@@ -345,7 +352,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       status: "persisted",
       auditStatus: audit.status,
-      observedIssues: findings.length,
+      observedIssues: audit.issueCount?.total ?? findings.length,
+      returnedFindings: findings.length,
       persistedIssues: rows.length,
       counts: { created, updated, resolved: 0, failed: 0 },
       truncated,
