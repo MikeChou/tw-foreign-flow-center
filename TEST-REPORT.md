@@ -120,3 +120,30 @@
 - 已驗證：受保護管理頁面操作、Server Action 伺服器端授權、稽核 POST、異常 upsert、逐日展開、狀態結案、資料庫交叉核對。
 - 尚未驗證：Vercel Production Cron 的實際排程觸發。Preview 不會自動執行 Production Cron；未以未授權方式繞過 SSO/CRON_SECRET。
 - Production 尚未合併、尚未部署，仍待使用者另行核准。
+
+
+## Production Cron 排程與發布前安全檢查（2026-12-06）
+
+### 目前 Production 實況（以 main 與 Vercel 記錄為準）
+- 最新 Production deployment：`dpl_Gc3gzc3SL5kd1bS5iRa6oWLQnUce`，狀態 READY，部署 commit `5078f810af3bfd553f1cda8525e9279955f93fbf`。
+- `main` 的 `vercel.json` 已設定 `/api/cron`，排程 `30 16 * * 1-5`（UTC）；換算台灣時間為週二至週六 00:30，對應台灣週一至週五收盤後。
+- Production `main` 的 `app/api/cron/route.ts` **尚未呼叫資料品質稽核**。因此現有排程即使觸發，也不會執行本次新增的品質稽核。這是正式發布的必要阻擋項目。
+- Vercel 專案環境變數清單中，`CRON_SECRET`、`NEXT_PUBLIC_SUPABASE_URL`、`SUPABASE_SECRET_KEY` 均有 Production target 設定紀錄；本次僅檢查變數存在及 target，不解密、不輸出任何秘密值。部署後仍須以實際 Cron 成功回應驗證有效性。
+- 最新 Production runtime log 查詢只涵蓋最近 30 分鐘，沒有找到紀錄；該時間窗並非排程觸發時刻，且 Hobby log 保留時間有限，故不能據此判定排程有或沒有成功執行。更早時間窗查詢遭 Vercel 保留期限限制。
+
+### Feature branch 發布前修正
+- `e474d0649ce5295d987d87a80974bbd46ed53adb`：即使 `buildSnapshot()` 或上游行情取得流程拋出例外，仍獨立嘗試執行資料品質稽核，避免核心快照失敗時連品質稽核也被跳過。
+- 新增 `scripts/cron-readiness-test.cjs`，檢查 Cron path/schedule、UTC 到台灣時間換算、Bearer CRON_SECRET 驗證、Supabase server env 使用，以及 snapshot 例外時仍執行品質稽核。
+- `package.json` 已將 Cron readiness test 納入 `npm test`。
+- 上述程式變更只在 feature branch；未合併、未部署 Production。
+
+### 發布安全界線
+- Production 環境變數只讀檢查，未讀取或修改秘密值。
+- 未呼叫 Production `/api/cron`，未觸發 Production 歷史資料寫入。
+- 未修改 Production Supabase schema/data。
+- PR #6 仍為 Draft / Open；Production deployment 仍使用 main commit `5078f810...`。
+- GitHub branch protection API 因目前整合權限不足回 403，無法獨立核實是否有強制分支保護規則；不得把此項標記為已確認。
+- Production Cron 的實際觸發、Bearer secret 自動注入、排程回應及品質異常寫入仍必須在正式發布後以首個排程執行紀錄驗證；不可在發布前宣稱已完成。
+
+### 發布前結論
+**尚不具備 Production 發布核准條件。** 必須先由使用者核准合併與 Production 部署；部署後再觀察首個排程窗口，核對 Cron 執行回應與 Supabase 寫入紀錄。此流程是必要的兩階段驗證，不以手動呼叫 Production Cron 取代排程驗證。
