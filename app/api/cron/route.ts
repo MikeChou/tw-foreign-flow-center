@@ -232,6 +232,9 @@ export async function GET(req: NextRequest) {
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : "排程執行失敗";
     console.error("[cron] Unexpected error.", { message, stack: e instanceof Error ? e.stack : undefined });
-    return NextResponse.json({ error: message }, { status: 502 });
+    // The quality audit is independent of snapshot collection. Even if an
+    // upstream market source or snapshot builder throws, still attempt it.
+    const qualityAudit = await runScheduledQualityAudit();
+    return NextResponse.json({ error: message, qualityAudit }, { status: 502 });
   }
 }
