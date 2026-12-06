@@ -278,7 +278,7 @@ export async function POST(req: NextRequest) {
     // shared an empty-date issue_key and later findings overwrote earlier dates.
     const datedFindings = findings.flatMap((issue) => {
       const dates = Array.isArray(issue.dates)
-        ? [...new Set(issue.dates.filter((date): date is string => typeof date === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(date)))]
+        ? [...new Set(issue.dates.filter((date): date is string => typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)))]
         : [];
       if (issue.date || dates.length === 0) return [issue];
       return dates.map((date) => ({ ...issue, date, aggregateDates: dates }));
