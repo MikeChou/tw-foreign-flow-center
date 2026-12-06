@@ -123,7 +123,16 @@ export default async function DataQualityPage({ searchParams }: { searchParams?:
         <h2 style={{ marginTop: 0 }}>異常追蹤</h2>
         <p>執行唯讀稽核，並將目前發現的異常寫入追蹤表；不會修改任何來源快照。</p>
         {searchParams?.persistError && <p role="alert">寫入失敗：{String(searchParams.persistError)}</p>}
-        {searchParams?.persisted !== undefined && <p>本次已寫入／更新 {String(searchParams.persisted)} 筆異常紀錄。</p>}
+        {searchParams?.persisted !== undefined && <div aria-live="polite">
+          <p>本次異常稽核結果：共寫入／更新 {String(searchParams.persisted)} 筆。</p>
+          <ul>
+            <li>新增：{String(searchParams.created ?? "—")} 筆</li>
+            <li>更新：{String(searchParams.updated ?? "—")} 筆</li>
+            <li>結案：{String(searchParams.resolved ?? "0")} 筆（自動結案尚未啟用）</li>
+            <li>失敗：{String(searchParams.failed ?? "0")} 筆</li>
+          </ul>
+          {searchParams?.truncated === "1" && <p role="status">注意：本次稽核結果有截斷，系統不會依此結果自動結案。</p>}
+        </div>}
         <form action={persistCurrentAudit}>
           <AuditSubmitButton />
         </form>
