@@ -30,21 +30,26 @@ export function shouldReopenResolvedIssue(priorStatus: string | undefined): bool
   return priorStatus === "resolved";
 }
 
-
 /**
  * Keep lifecycle timestamps monotonic when repairing legacy rows.
- * If first_seen_at is later than last_seen_at, the latter is the earliest
- * trustworthy observation boundary available in the existing record.
+ * A first-seen value must be valid, no later than this observation, and no
+ * later than a valid prior last-seen value. Otherwise use the earliest safe
+ * prior boundary, or now when legacy values cannot be trusted.
  */
 export function getSafeFirstSeenAt(
   priorFirstSeenAt: string | null | undefined,
   priorLastSeenAt: string | null | undefined,
   now: string,
 ): string {
-  if (!priorFirstSeenAt) return now;
-  const first = Date.parse(priorFirstSeenAt);
-  const last = priorLastSeenAt ? Date.parse(priorLastSeenAt) : Number.NaN;
-  if (!Number.isFinite(first)) return Number.isFinite(last) ? priorLastSeenAt as string : now;
-  if (Number.isFinite(last) && first > last) return priorLastSeenAt as string;
-  return priorFirstSeenAt;
+  const nowMs = Date.parse(now);
+  if (!Number.isFinite(nowMs)) return now;
+
+  const firstMs = priorFirstSeenAt ? Date.parse(priorFirstSeenAt) : Number.NaN;
+  const lastMs = priorLastSeenAt ? Date.parse(priorLastSeenAt) : Number.NaN;
+  const firstValid = Number.isFinite(firstMs) && firstMs <= nowMs;
+  const lastValid = Number.isFinite(lastMs) && lastMs <= nowMs;
+
+  if (firstValid && (!lastValid || firstMs <= lastMs)) return priorFirstSeenAt as string;
+  if (lastValid) return priorLastSeenAt as string;
+  return now;
 }
