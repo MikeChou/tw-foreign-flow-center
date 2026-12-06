@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import Link from "next/link";
 import { runHistoryAuditBatch, persistCurrentAudit } from "./actions";
+import AuditSubmitButton from "./AuditSubmitButton";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -124,7 +125,7 @@ export default async function DataQualityPage({ searchParams }: { searchParams?:
         {searchParams?.persistError && <p role="alert">寫入失敗：{String(searchParams.persistError)}</p>}
         {searchParams?.persisted !== undefined && <p>本次已寫入／更新 {String(searchParams.persisted)} 筆異常紀錄。</p>}
         <form action={persistCurrentAudit}>
-          <button type="submit" style={{ padding: "10px 16px", borderRadius: 8, border: "1px solid #cbd5e1", background: "white" }}>執行品質稽核並記錄異常</button>
+          <AuditSubmitButton />
         </form>
       </section>
       <section style={{ border: "1px solid #cbd5e1", borderRadius: 12, padding: 16, margin: "24px 0" }}>
