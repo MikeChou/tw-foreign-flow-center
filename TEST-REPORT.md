@@ -67,7 +67,7 @@
 
 1. 排程品質稽核已加入 feature branch 的 Cron handler，但 Production 的 `main` 分支目前尚未包含該整合；Vercel Cron 不會因 Preview READY 就在 Preview 自動排程執行。
 2. 尚未取得一次具有效 CRON_SECRET 的 Cron 實際執行回應與對應資料庫寫入證據，因此不可宣稱每日自動稽核已在 Production 生效。
-3. 異常生命週期目前採新增／更新，不自動結案；完整稽核與人工狀態保護尚待後續驗收。
+3. 異常生命週期已加入安全自動結案：只有完整、未截斷且觀察／回傳／展開寫入筆數完全一致時，才結案消失的 open 異常；人工狀態不自動覆寫，已結案異常重現時重新開啟。程式與單元測試已通過 CI，尚待具有效 CRON_SECRET 的 Preview／Production 端到端執行驗證。
 4. PR #6 仍為 Draft / Open；未合併、未部署 Production。
 
 本補充紀錄代表 Preview 程式建置與歷史資料分析通過，不代表 Production 已更新或整體產品已完成驗收。
@@ -81,4 +81,16 @@
 
 ## 驗收結論
 
-截至 2026-12-06：開發分支已通過 GitHub Actions 的 Smoke test、TypeScript、Lint 與 Production Build；Preview 部署可正常回應，官方指數歷史及 36 組相關性分析已完成資料驗證。資料品質稽核的正式排程仍待 Production 發布與實際 Cron 執行驗證；PR #6 尚未合併，因此此版本仍屬「Preview 已驗證、Production 待核准發布」，不是已完成正式上線驗收。
+截至 2026-12-06：開發分支已通過 GitHub Actions Run #279（Smoke test、TypeScript、Lint、Production Build），Vercel Preview READY；安全自動結案決策函式已加入測試並通過 CI。Preview 首頁 HTTP 200，稽核 API 與 Cron API 未授權請求均 HTTP 401。官方指數歷史及 36 組相關性分析已完成資料驗證。正式排程仍待 Production 發布與實際 Cron 執行驗證；PR #6 尚未合併，因此此版本仍屬「Preview 已驗證、Production 待核准發布」，不是已完成正式上線驗收。
+
+
+### 2026-12-06 異常生命週期安全結案補充
+
+- 新增 `lib/data-quality-lifecycle.ts`，將完整稽核判斷、過期 open 異常辨識、已結案異常重現時重新開啟，拆成可獨立測試的純函式。
+- 新增 `scripts/data-quality-lifecycle-test.cjs`，納入 `npm test`。
+- 結案條件：稽核未截斷、觀察總數／回傳筆數／展開後待寫入筆數均為有效非負整數且完全相等。
+- 結案範圍僅限 `source=data-quality-audit` 且 `status=open` 的異常；`acknowledged`、`investigating`、`wont_fix` 不會被自動覆寫。
+- 寫入前先完整分頁讀取所有 open 異常；任一頁讀取失敗即 fail closed，不進行 upsert 或結案。
+- 已結案異常再次出現時重新開啟，清除結案時間與結案說明。
+- GitHub Actions Run #279 全部通過；Vercel Preview deployment `dpl_DK46Wtaaxjrycoji1mRxFFEDSVev` READY。
+- Preview 首頁 HTTP 200；未帶 Bearer token 呼叫品質稽核 API 與 Cron API 均回 HTTP 401。此為授權邊界測試，不等於已執行排程或已寫入異常資料。
