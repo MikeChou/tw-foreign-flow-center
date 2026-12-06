@@ -19,7 +19,7 @@ const indicators = [
   ["marginShortBalance", "融券餘額"],
 ] as const;
 
-const PAGE_SIZE = 200;
+const PAGE_SIZE = 100;
 
 /** Read bounded pages so a growing history table cannot time out one unbounded SELECT. */
 async function readInBatches<T>(
@@ -43,16 +43,19 @@ export default async function DataQualityPage({ searchParams }: { searchParams?:
   }
 
   const db = createClient(url, key, { auth: { persistSession: false } });
-  const [coreResult, marketResult, indexResult] = await Promise.all([
-    readInBatches<Snapshot>((from, to) => db.from("daily_snapshots")
-      .select("trade_date,payload").order("trade_date", { ascending: true }).range(from, to)),
-    readInBatches<MarketRow>((from, to) => db.from("market_daily_snapshots")
+  // Run each table scan sequentially to avoid multiplying database load.
+  // Each query returns at most 100 rows; market rows omit the unused JSON payload.
+  const coreResult = await readInBatches<Snapshot>((from, to) => db.from("daily_snapshots")
+    .select("trade_date,payload").order("trade_date", { ascending: true }).range(from, to));
+  const marketResult = coreResult.error ? { rows: [] as MarketRow[], error: null as string | null } :
+    await readInBatches<MarketRow>((from, to) => db.from("market_daily_snapshots")
       .select("market,trade_date,flow_status,quote_status")
-      .order("trade_date", { ascending: true }).order("market", { ascending: true }).range(from, to)),
-    readInBatches<IndexRow>((from, to) => db.from("market_index_history")
+      .order("trade_date", { ascending: true }).order("market", { ascending: true }).range(from, to));
+  const indexResult = coreResult.error || marketResult.error
+    ? { rows: [] as IndexRow[], error: null as string | null }
+    : await readInBatches<IndexRow>((from, to) => db.from("market_index_history")
       .select("trade_date,taiex_close,otc_close,taiex_source_date,otc_source_date")
-      .order("trade_date", { ascending: true }).range(from, to)),
-  ]);
+      .order("trade_date", { ascending: true }).range(from, to));
   const failed = [coreResult, marketResult, indexResult].find(result => result.error);
   if (failed?.error) {
     return <main style={{ padding: 32 }}><h1>資料品質監控中心</h1><p role="alert">讀取失敗：{failed.error}</p><p>系統已採分批讀取；請稍後重試，若持續發生將進一步檢查資料庫負載。</p></main>;
