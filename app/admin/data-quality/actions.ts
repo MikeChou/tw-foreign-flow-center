@@ -89,5 +89,14 @@ export async function persistCurrentAudit() {
     const message = error instanceof Error ? error.message : "異常追蹤寫入失敗";
     redirect(`/admin/data-quality?persistError=${encodeURIComponent(message)}`);
   }
-  redirect(`/admin/data-quality?persisted=${encodeURIComponent(String(result.persistedIssues ?? 0))}`);
+  const counts = result.counts ?? {};
+  const query = new URLSearchParams({
+    persisted: String(result.persistedIssues ?? 0),
+    created: String(counts.created ?? 0),
+    updated: String(counts.updated ?? 0),
+    resolved: String(counts.resolved ?? 0),
+    failed: String(counts.failed ?? 0),
+    ...(result.truncated ? { truncated: "1" } : {}),
+  });
+  redirect(`/admin/data-quality?${query.toString()}`);
 }
