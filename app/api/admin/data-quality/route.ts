@@ -317,14 +317,14 @@ export async function POST(req: NextRequest) {
       };
     });
     const client = createClient(url, key, { auth: { persistSession: false } });
-    const existingKeys = new Set<string>();
-    // Read existing identities before the upsert so the result can distinguish
-    // newly-created rows from refreshed rows. Fail closed if this read fails:
-    // reporting guessed counts would make the audit trail misleading.
+    const existingStatus = new Map<string, string>();
+    // Read current identities before writing. This both makes counts auditable
+    // and lets a genuinely recurring resolved issue be reopened without
+    // overwriting acknowledged / investigating / wont_fix human decisions.
     for (let offset = 0; offset < rows.length; offset += 200) {
       const keys = rows.slice(offset, offset + 200).map((row) => row.issue_key);
       const { data, error } = await client.from("data_quality_issues")
-        .select("issue_key").in("issue_key", keys);
+        .select("issue_key,status").in("issue_key", keys);
       if (error) {
         console.error("[data-quality] Existing issue lookup failed.", { message: error.message });
         return NextResponse.json({
@@ -332,12 +332,36 @@ export async function POST(req: NextRequest) {
           code: error.code ?? null,
         }, { status: 503 });
       }
-      for (const item of data ?? []) existingKeys.add(item.issue_key);
+      for (const item of data ?? []) existingStatus.set(item.issue_key, item.status);
     }
 
-    if (rows.length) {
+    // Fetch every currently-open audit issue before any write. If this read is
+    // incomplete, fail closed: absence from a partial list must never resolve it.
+    const openIssues: Array<{ issue_key: string }> = [];
+    for (let offset = 0; ; offset += 200) {
+      const { data, error } = await client.from("data_quality_issues")
+        .select("issue_key").eq("source", "data-quality-audit").eq("status", "open")
+        .order("issue_key", { ascending: true }).range(offset, offset + 199);
+      if (error) {
+        console.error("[data-quality] Open issue lookup failed.", { message: error.message });
+        return NextResponse.json({
+          error: "無法完整讀取待追蹤異常；本次未寫入或結案。",
+          code: error.code ?? null,
+        }, { status: 503 });
+      }
+      openIssues.push(...(data ?? []));
+      if ((data ?? []).length < 200) break;
+    }
+
+    const upsertRows = rows.map((row) => {
+      const priorStatus = existingStatus.get(row.issue_key);
+      if (priorStatus !== "resolved") return row;
+      // A previously resolved issue has genuinely reappeared: reopen it.
+      return { ...row, status: "open", resolved_at: null, resolution_note: null, updated_at: now };
+    });
+    if (upsertRows.length) {
       const { error } = await client.from("data_quality_issues")
-        .upsert(rows, { onConflict: "issue_key", ignoreDuplicates: false });
+        .upsert(upsertRows, { onConflict: "issue_key", ignoreDuplicates: false });
       if (error) {
         console.error("[data-quality] Issue persistence failed.", { message: error.message });
         return NextResponse.json({
@@ -346,23 +370,58 @@ export async function POST(req: NextRequest) {
         }, { status: 503 });
       }
     }
-    const updated = rows.filter((row) => existingKeys.has(row.issue_key)).length;
+
+    const updated = rows.filter((row) => existingStatus.has(row.issue_key)).length;
     const created = rows.length - updated;
+    const observedIssues = Number(audit.issueCount?.total ?? findings.length);
     const truncated = Boolean(audit.issueCount?.truncated);
+    const completeAudit = !truncated &&
+      Number(audit.issueCount?.returned ?? -1) === observedIssues &&
+      rows.length === observedIssues;
+
+    let resolved = 0;
+    let resolutionFailed = 0;
+    if (completeAudit) {
+      const currentKeys = new Set(rows.map((row) => row.issue_key));
+      const staleOpenKeys = openIssues.map((row) => row.issue_key).filter((key) => !currentKeys.has(key));
+      for (let offset = 0; offset < staleOpenKeys.length; offset += 200) {
+        const batch = staleOpenKeys.slice(offset, offset + 200);
+        const { data, error } = await client.from("data_quality_issues")
+          .update({
+            status: "resolved",
+            resolved_at: now,
+            resolution_note: "完整資料品質稽核未再觀察到此異常；系統自動結案。",
+            updated_at: now,
+          })
+          .eq("source", "data-quality-audit").eq("status", "open")
+          .in("issue_key", batch).select("issue_key");
+        if (error) {
+          resolutionFailed += batch.length;
+          console.error("[data-quality] Automatic resolution failed.", { message: error.message, batchSize: batch.length });
+        } else {
+          resolved += (data ?? []).length;
+        }
+      }
+    }
+    const resolutionSkipped = !completeAudit;
+    const failed = resolutionFailed;
     return NextResponse.json({
-      status: "persisted",
+      status: failed ? "partially_persisted" : "persisted",
       auditStatus: audit.status,
-      observedIssues: audit.issueCount?.total ?? findings.length,
+      observedIssues,
       returnedFindings: findings.length,
       persistedIssues: rows.length,
-      counts: { created, updated, resolved: 0, failed: 0 },
+      counts: { created, updated, resolved, failed },
       truncated,
-      resolutionSkipped: true,
-      resolutionSkippedReason: truncated
-        ? "稽核結果遭截斷；不能以未出現在部分結果中的異常推定已解決。"
-        : "目前尚未啟用經完整稽核確認的自動結案程序；保留人工處理狀態。",
+      completeAudit,
+      resolutionSkipped,
+      resolutionSkippedReason: resolutionSkipped
+        ? "稽核結果遭截斷或回傳筆數未與觀察總數完全相符；本次不執行自動結案。"
+        : failed
+          ? "完整稽核已完成，但部分結案更新失敗；請重試並檢查錯誤紀錄。"
+          : null,
       generatedAt: now,
-      note: "只新增／更新異常追蹤紀錄，不修改任何來源快照；既有處理狀態不由此流程覆寫。",
+      note: "只有完整且未截斷的稽核才會將消失的 open 異常結案；acknowledged、investigating、wont_fix 等人工狀態不會被自動覆寫。已結案異常若再次出現會重新開啟。",
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     const message = error instanceof Error ? error.message : "異常追蹤寫入失敗";
