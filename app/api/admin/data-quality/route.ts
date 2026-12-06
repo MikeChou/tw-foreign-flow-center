@@ -19,7 +19,7 @@ async function readAll<T extends Row>(
   query: any,
   label: string,
 ): Promise<T[]> {
-  const pageSize = 1000;
+  const pageSize = 200;
   const rows: T[] = [];
   for (let from = 0; ; from += pageSize) {
     const { data, error } = await query.range(from, from + pageSize - 1);
@@ -49,26 +49,26 @@ export async function GET(req: NextRequest) {
 
   try {
     const supabase = createClient(url, key, { auth: { persistSession: false } });
-    const [core, markets, indices] = await Promise.all([
-      readAll<Row>(
-        supabase.from("daily_snapshots")
-          .select("trade_date,overall,score,payload")
-          .order("trade_date", { ascending: true }),
-        "daily_snapshots",
-      ),
-      readAll<Row>(
-        supabase.from("market_daily_snapshots")
-          .select("market,trade_date,flow_status,quote_status,payload")
-          .order("trade_date", { ascending: true }),
-        "market_daily_snapshots",
-      ),
-      readAll<Row>(
-        supabase.from("market_index_history")
-          .select("trade_date,taiex_close,otc_close,taiex_source_date,otc_source_date,taiex_source,otc_source")
-          .order("trade_date", { ascending: true }),
-        "market_index_history",
-      ),
-    ]);
+    // Scan bounded pages sequentially: never run three full-history scans concurrently.
+    // The audit does not use market payloads or source labels, so omit those large fields.
+    const core = await readAll<Row>(
+      supabase.from("daily_snapshots")
+        .select("trade_date,payload")
+        .order("trade_date", { ascending: true }),
+      "daily_snapshots",
+    );
+    const markets = await readAll<Row>(
+      supabase.from("market_daily_snapshots")
+        .select("market,trade_date,flow_status,quote_status")
+        .order("trade_date", { ascending: true }).order("market", { ascending: true }),
+      "market_daily_snapshots",
+    );
+    const indices = await readAll<Row>(
+      supabase.from("market_index_history")
+        .select("trade_date,taiex_close,otc_close,taiex_source_date,otc_source_date")
+        .order("trade_date", { ascending: true }),
+      "market_index_history",
+    );
 
     const issues: Array<Record<string, unknown>> = [];
     let totalErrors = 0;
