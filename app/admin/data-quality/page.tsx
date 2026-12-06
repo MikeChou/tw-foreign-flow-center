@@ -128,7 +128,7 @@ export default async function DataQualityPage({ searchParams }: { searchParams?:
           <ul>
             <li>新增：{String(searchParams.created ?? "—")} 筆</li>
             <li>更新：{String(searchParams.updated ?? "—")} 筆</li>
-            <li>結案：{String(searchParams.resolved ?? "0")} 筆（自動結案尚未啟用）</li>
+            <li>結案：{String(searchParams.resolved ?? "0")} 筆（僅完整稽核才會自動結案）</li>
             <li>失敗：{String(searchParams.failed ?? "0")} 筆</li>
           </ul>
           {searchParams?.truncated === "1" && <p role="status">注意：本次稽核結果有截斷，系統不會依此結果自動結案。</p>}
