@@ -24,6 +24,18 @@ v0.2.1
 - Vercel
 - GitHub Actions（測試、型別檢查、Lint、Production Build）
 
+## 開發紀錄與對話交接規範
+
+本專案採用可追溯的三層紀錄制度，並與「台股波段選股與投資策略研究中心」保持一致：
+
+1. `docs/SESSION_LOGS/`：每次工作階段一份紀錄，記載目標、實際操作、變更、測試、證據、限制及下一步。
+2. `docs/WORK_LOG.md`：總工作日誌，索引各 Session、commit、Pull Request 與 Actions 證據。
+3. `docs/DECISION_LOG.md`：重大產品、架構、資料、安全及交付決策。
+
+**新對話啟動交接規則：**每次開啟新的工作對話，開場必須提供本次對話流水號、前一工作階段最後一份 Session Log 的直接連結、前次完成與未完成事項，以及本次承接任務。開始開發前，先讀取前次 Session，並重新核對 Git 分支與最新 commit、PR、GitHub Actions 結果及實際檔案狀態；不得只依賴舊摘要或假設狀態未變。若找不到前次 Session，須明確說明並查找 WORK_LOG／Session 索引，不得虛構連結。每次工作階段結束時，新增 Session Log、更新 WORK_LOG，並在交接摘要提供本次 Session 直接連結。
+
+重大操作（合併 PR、Production 部署、付費升級、重大架構變更及不可逆操作）仍須取得使用者明確核准。Secrets 不得寫入紀錄、commit 或 artifacts。
+
 ## 本機開發
 
 ```bash
