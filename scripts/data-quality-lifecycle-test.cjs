@@ -25,13 +25,20 @@ for (const status of ["open", "acknowledged", "investigating", "wont_fix", undef
   assert.equal(shouldReopenResolvedIssue(status), false);
 }
 
-assert.equal(getSafeFirstSeenAt("2026-12-06T10:00:00.000Z", "2026-12-06T09:00:00.000Z", "2026-12-06T11:00:00.000Z"), "2026-12-06T09:00:00.000Z",
+const now = "2026-12-06T11:00:00.000Z";
+assert.equal(getSafeFirstSeenAt("2026-12-06T10:00:00.000Z", "2026-12-06T09:00:00.000Z", now), "2026-12-06T09:00:00.000Z",
   "inverted legacy timestamps must be normalized to the last known observation");
-assert.equal(getSafeFirstSeenAt("2026-12-06T08:00:00.000Z", "2026-12-06T09:00:00.000Z", "2026-12-06T11:00:00.000Z"), "2026-12-06T08:00:00.000Z",
+assert.equal(getSafeFirstSeenAt("2026-12-06T08:00:00.000Z", "2026-12-06T09:00:00.000Z", now), "2026-12-06T08:00:00.000Z",
   "valid first-seen timestamps must remain unchanged");
-assert.equal(getSafeFirstSeenAt(null, null, "2026-12-06T11:00:00.000Z"), "2026-12-06T11:00:00.000Z",
+assert.equal(getSafeFirstSeenAt(null, null, now), now,
   "new issues must start at the current audit time");
-assert.equal(getSafeFirstSeenAt("not-a-date", "2026-12-06T09:00:00.000Z", "2026-12-06T11:00:00.000Z"), "2026-12-06T09:00:00.000Z",
+assert.equal(getSafeFirstSeenAt("not-a-date", "2026-12-06T09:00:00.000Z", now), "2026-12-06T09:00:00.000Z",
   "invalid first-seen values must fall back to a valid last-seen timestamp");
+assert.equal(getSafeFirstSeenAt("2026-12-06T12:00:00.000Z", "2026-12-06T13:00:00.000Z", now), now,
+  "future legacy timestamps must not make first-seen later than this observation");
+assert.equal(getSafeFirstSeenAt("2026-12-06T12:00:00.000Z", "2026-12-06T10:00:00.000Z", now), "2026-12-06T10:00:00.000Z",
+  "a future first-seen value must fall back to a safe prior last-seen value");
+assert.equal(getSafeFirstSeenAt("2026-12-06T08:00:00.000Z", "2026-12-06T13:00:00.000Z", now), "2026-12-06T08:00:00.000Z",
+  "a valid first-seen value remains safe even if the prior last-seen value is future-dated");
 
 console.log("PASS: lifecycle guards, human-status preservation, and monotonic first/last-seen timestamp normalization");
