@@ -29,6 +29,48 @@
 | TWSE / TAIFEX 即時 API | 未完成 | 本工作環境無法直接連線至交易所 API，尚未取得端到端實際回應 |
 | Supabase / Vercel 端到端 | 待部署 | 需要雲端環境變數及資料庫專案設定 |
 
+## 2026-12-06 Preview 驗證補充
+
+### 程式與部署
+
+| 項目 | 結果 | 證據 |
+|---|---|---|
+| GitHub Actions | 通過 | Run #266；Smoke test、TypeScript、Lint、Production Build 全部成功 |
+| Vercel Preview | READY | Commit `9ad8fc1`；部署 `dpl_8egTgvE3iyY1Y5NemRq5Dx3HYiey` |
+| Preview 首頁 | HTTP 200 | 已實際取得首頁 HTML |
+| 唯讀稽核 API 未授權請求 | HTTP 401 | `/api/admin/data-quality` 正確拒絕無 Bearer token 請求 |
+| Cron API 未授權請求 | HTTP 401 | `/api/cron` 正確拒絕無 Bearer token 請求 |
+
+### 官方指數歷史完整性
+
+直接查詢 Production Supabase 的 `market_index_history`：
+
+- 2023-12-05 至 2026-12-04，共 727 個交易日資料列。
+- 加權指數缺值 0；櫃買指數缺值 0。
+- 加權指數來源日期不一致 0；櫃買指數來源日期不一致 0。
+- 交易日期重複 0。
+- 每月資料均有上市及上櫃指數值；歷史 API 另保留 2023-12-04 前一交易日錨點，以及 2026-03-27 的 index-only 交易日，不虛構籌碼資料。
+
+### 六項指標 × 兩市場指數 × 三種報酬期間
+
+以 Preview `/api/history` 實際回傳資料，依 `analyzeSixIndicatorIndexRelationships` 的計算方式重算，確認 36 組結果均可產生 Pearson 與 Spearman 係數：
+
+- 六項指標：上市外資現貨、上櫃外資現貨、上市＋上櫃外資現貨、台指期外資淨未平倉每日變化、全市場借券賣出餘額每日變化、上市市場融券餘額每日變化。
+- 兩項基準：加權指數、櫃買指數。
+- 三種期間：同日報酬、下一交易日報酬、未來 5 交易日報酬。
+- 樣本數依指標與期間約為 717–726 組；期貨、借券及融券採餘額／淨未平倉每日變化，避免直接以部位絕對水準進行比較。
+- 同日報酬以當日收盤相對前一交易日收盤計算；次日及五日報酬以實際官方指數交易日序列計算。index-only 日期仍計入交易日序列。
+- 至少 20 組有效配對才顯示係數。相關性是探索性統計，不代表因果或預測能力。
+
+### 尚未完成的驗收項目
+
+1. 排程品質稽核已加入 feature branch 的 Cron handler，但 Production 的 `main` 分支目前尚未包含該整合；Vercel Cron 不會因 Preview READY 就在 Preview 自動排程執行。
+2. 尚未取得一次具有效 CRON_SECRET 的 Cron 實際執行回應與對應資料庫寫入證據，因此不可宣稱每日自動稽核已在 Production 生效。
+3. 異常生命週期目前採新增／更新，不自動結案；完整稽核與人工狀態保護尚待後續驗收。
+4. PR #6 仍為 Draft / Open；未合併、未部署 Production。
+
+本補充紀錄代表 Preview 程式建置與歷史資料分析通過，不代表 Production 已更新或整體產品已完成驗收。
+
 ## 官方資料口徑
 
 - TWSE TWT93U 含融券及借券賣出兩組欄位，借券賣出側的「當日餘額」才是本工具要觀察的借券賣出餘額。
