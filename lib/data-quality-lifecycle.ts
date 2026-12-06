@@ -30,6 +30,11 @@ export function shouldReopenResolvedIssue(priorStatus: string | undefined): bool
   return priorStatus === "resolved";
 }
 
+/** Always send status explicitly during upsert; omitted columns can take DB defaults. */
+export function getNextIssueStatus(priorStatus: string | undefined): string {
+  return priorStatus === "resolved" ? "open" : priorStatus ?? "open";
+}
+
 /**
  * Keep lifecycle timestamps monotonic when repairing legacy rows.
  * A first-seen value must be valid, no later than this observation, and no
