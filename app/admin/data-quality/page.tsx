@@ -9,6 +9,7 @@ type Metric = { value?: number | null; asOf?: string | null };
 type Snapshot = { trade_date: string; payload: Record<string, Metric> | null };
 type MarketRow = { market: string; trade_date: string; flow_status: string | null; quote_status: string | null };
 type IndexRow = { trade_date: string; taiex_close: number | null; otc_close: number | null; taiex_source_date: string | null; otc_source_date: string | null };
+type IssueRow = { id: string; code: string; severity: string; status: string; market: string | null; indicator: string | null; trade_date: string | null; detail: string | null; first_seen_at: string; last_seen_at: string };
 
 const indicators = [
   ["foreignCashNetShares", "外資現貨買賣超（上市）"],
@@ -64,6 +65,10 @@ export default async function DataQualityPage({ searchParams }: { searchParams?:
   const snapshots = coreResult.rows;
   const rows = marketResult.rows;
   const indexRows = indexResult.rows;
+  const { data: issueRowsData, error: issueReadError } = await db.from("data_quality_issues")
+    .select("id,code,severity,status,market,indicator,trade_date,detail,first_seen_at,last_seen_at")
+    .order("last_seen_at", { ascending: false }).limit(100);
+  const issueRows = (issueRowsData ?? []) as IssueRow[];
   const metricRows = indicators.map(([key, label]) => {
     const available = snapshots.filter(row => {
       const value = row.payload?.[key]?.value;
@@ -121,6 +126,25 @@ export default async function DataQualityPage({ searchParams }: { searchParams?:
         <form action={persistCurrentAudit}>
           <button type="submit" style={{ padding: "10px 16px", borderRadius: 8, border: "1px solid #cbd5e1", background: "white" }}>執行品質稽核並記錄異常</button>
         </form>
+      </section>
+      <section style={{ border: "1px solid #cbd5e1", borderRadius: 12, padding: 16, margin: "24px 0" }}>
+        <h2 style={{ marginTop: 0 }}>異常追蹤紀錄（最近 100 筆）</h2>
+        {issueReadError ? <p role="alert">異常紀錄讀取失敗：{issueReadError.message}</p> :
+          issueRows.length === 0 ? <p>目前追蹤表沒有紀錄；可先執行上方品質稽核。</p> :
+          <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse" }}>
+            <thead><tr>{["交易日","異常代碼","嚴重度","市場","指標","處理狀態","最近發現","說明"].map(x =>
+              <th key={x} style={{ textAlign: "left", padding: 10, borderBottom: "2px solid #cbd5e1", whiteSpace: "nowrap" }}>{x}</th>)}</tr></thead>
+            <tbody>{issueRows.map(issue => <tr key={issue.id}>
+              <td style={{ padding: 10, borderBottom: "1px solid #e2e8f0", whiteSpace: "nowrap" }}>{issue.trade_date ?? "—"}</td>
+              <td style={{ padding: 10, borderBottom: "1px solid #e2e8f0" }}>{issue.code}</td>
+              <td style={{ padding: 10, borderBottom: "1px solid #e2e8f0" }}>{issue.severity}</td>
+              <td style={{ padding: 10, borderBottom: "1px solid #e2e8f0" }}>{issue.market ?? "—"}</td>
+              <td style={{ padding: 10, borderBottom: "1px solid #e2e8f0" }}>{issue.indicator ?? "—"}</td>
+              <td style={{ padding: 10, borderBottom: "1px solid #e2e8f0" }}>{issue.status}</td>
+              <td style={{ padding: 10, borderBottom: "1px solid #e2e8f0", whiteSpace: "nowrap" }}>{new Date(issue.last_seen_at).toLocaleString("zh-TW")}</td>
+              <td style={{ padding: 10, borderBottom: "1px solid #e2e8f0", minWidth: 220 }}>{issue.detail ?? "—"}</td>
+            </tr>)}</tbody>
+          </table></div>}
       </section>
       <h2>六項核心指標完整度</h2>
       <div style={{ overflowX: "auto" }}><table style={{ width: "100%", borderCollapse: "collapse" }}>
