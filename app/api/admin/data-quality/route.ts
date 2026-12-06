@@ -272,7 +272,19 @@ export async function POST(req: NextRequest) {
     const findings = Array.isArray(audit.issues) ? audit.issues as Array<Record<string, unknown>> : [];
     const { createHash } = await import("node:crypto");
     const now = new Date().toISOString();
-    const rows = findings.map((issue) => {
+
+    // Expand aggregate findings into one lifecycle row per trading date.
+    // Without this, every date in an aggregate (e.g. MARKET_FLOW_UNAVAILABLE)
+    // shared an empty-date issue_key and later findings overwrote earlier dates.
+    const datedFindings = findings.flatMap((issue) => {
+      const dates = Array.isArray(issue.dates)
+        ? [...new Set(issue.dates.filter((date): date is string => typeof date === "string" && /^\\d{4}-\\d{2}-\\d{2}$/.test(date)))]
+        : [];
+      if (issue.date || dates.length === 0) return [issue];
+      return dates.map((date) => ({ ...issue, date, aggregateDates: dates }));
+    });
+
+    const rows = datedFindings.map((issue) => {
       const identity = [
         issue.code ?? "UNKNOWN",
         issue.date ?? "",
