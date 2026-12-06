@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { getSafeFirstSeenAt, getStaleOpenIssueKeys, isCompleteDataQualityAudit, shouldReopenResolvedIssue } from "@/lib/data-quality-lifecycle";
+import { getNextIssueStatus, getSafeFirstSeenAt, getStaleOpenIssueKeys, isCompleteDataQualityAudit, shouldReopenResolvedIssue } from "@/lib/data-quality-lifecycle";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -357,16 +357,18 @@ export async function POST(req: NextRequest) {
     const upsertRows = rows.map((row) => {
       const prior = existingIssues.get(row.issue_key);
       const firstSeenAt = getSafeFirstSeenAt(prior?.first_seen_at, prior?.last_seen_at, now);
+      const nextStatus = getNextIssueStatus(prior?.status);
       if (!shouldReopenResolvedIssue(prior?.status)) {
-        // Set first_seen_at explicitly for new rows so database insert latency
-        // cannot make first_seen_at later than last_seen_at; preserve it on updates.
-        return { ...row, first_seen_at: firstSeenAt };
+        // Always include status explicitly: relying on an omitted column during
+        // upsert can apply the database default ("open") to a human-managed row.
+        // Preserve first_seen_at and any human-owned lifecycle state.
+        return { ...row, first_seen_at: firstSeenAt, status: nextStatus };
       }
       // A previously resolved issue has genuinely reappeared: reopen it.
       return {
         ...row,
         first_seen_at: firstSeenAt,
-        status: "open",
+        status: nextStatus,
         resolved_at: null,
         resolution_note: null,
         updated_at: now,
