@@ -196,10 +196,11 @@ export async function GET(req: NextRequest) {
       .from("daily_snapshots").select("payload")
       .eq("trade_date", snap.tradeDate).maybeSingle();
     if (coreReadError) {
+      const qualityAudit = await runScheduledQualityAudit();
       return NextResponse.json({
         ok: false, coreSaved: false,
         error: "無法檢查同日核心快照，為避免覆蓋較完整資料，本次未寫入。",
-        marketArchives, marketArchiveErrors, indexArchives,
+        marketArchives, marketArchiveErrors, indexArchives, qualityAudit,
       }, { status: 503 });
     }
     if (existing?.payload && shouldPreserveExistingSnapshot(existing.payload, snap)) {
@@ -215,9 +216,10 @@ export async function GET(req: NextRequest) {
       score: snap.score, fetched_at: snap.fetchedAt,
     }, { onConflict: "trade_date" });
     if (coreWriteError) {
+      const qualityAudit = await runScheduledQualityAudit();
       return NextResponse.json({
         ok: false, coreSaved: false, error: coreWriteError.message, code: coreWriteError.code,
-        marketArchives, marketArchiveErrors, indexArchives,
+        marketArchives, marketArchiveErrors, indexArchives, qualityAudit,
       }, { status: 500 });
     }
     const qualityAudit = await runScheduledQualityAudit();
