@@ -176,7 +176,7 @@ export async function GET(req: NextRequest) {
           severity: "warning",
           market,
           count: missingDates.length,
-          dates: missingDates.slice(0, 50),
+          dates: missingDates,
           detail: "核心交易日缺少對應的上市／上櫃籌碼快照。",
         });
       }
@@ -188,7 +188,7 @@ export async function GET(req: NextRequest) {
           severity: "warning",
           market,
           count: unavailableDates.length,
-          dates: unavailableDates.slice(0, 50),
+          dates: unavailableDates,
           detail: "該市場當日籌碼流量不可用；報價完整度另行統計，不以報價缺失代替籌碼缺失。",
         });
       }
@@ -211,7 +211,7 @@ export async function GET(req: NextRequest) {
         code: "INDEX_ONLY_SESSIONS",
         severity: "info",
         count: indexOnlyDates.length,
-        dates: indexOnlyDates.slice(0, 50),
+        dates: indexOnlyDates,
         detail: "官方指數有資料但沒有核心籌碼快照；這是有效交易日錨點，不視為錯誤。",
       });
     }
@@ -222,7 +222,7 @@ export async function GET(req: NextRequest) {
         code: "CORE_WITHOUT_INDEX",
         severity: "warning",
         count: coreWithoutIndexDates.length,
-        dates: coreWithoutIndexDates.slice(0, 50),
+        dates: coreWithoutIndexDates,
         detail: "核心快照缺少同日官方指數資料。",
       });
     }
