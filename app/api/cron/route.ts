@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { fetchLatestOfficialIndexCloses } from "@/lib/market-index";
+import { POST as persistDataQualityAudit } from "../admin/data-quality/route";
 import {
   buildSnapshot,
   isSnapshotReadyForDailyArchive,
@@ -10,6 +11,38 @@ import {
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+
+/** Run the same authenticated audit/persistence path used by the admin control.
+ * Audit failures are reported separately and never roll back successful archives.
+ */
+async function runScheduledQualityAudit() {
+  try {
+    const secret = process.env.CRON_SECRET;
+    if (!secret) throw new Error("CRON_SECRET is missing.");
+    const request = new NextRequest(new URL("/api/admin/data-quality", "http://internal.local"), {
+      method: "POST",
+      headers: { authorization: `Bearer ${secret}` },
+    });
+    const response = await persistDataQualityAudit(request);
+    const body = await response.json();
+    if (!response.ok) {
+      return { status: "failed", httpStatus: response.status, error: body.error ?? "品質稽核寫入失敗" };
+    }
+    return {
+      status: "completed",
+      auditStatus: body.auditStatus ?? null,
+      observedIssues: body.observedIssues ?? 0,
+      persistedIssues: body.persistedIssues ?? 0,
+      counts: body.counts ?? { created: 0, updated: 0, resolved: 0, failed: 0 },
+      truncated: Boolean(body.truncated),
+      resolutionSkipped: Boolean(body.resolutionSkipped),
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "排程品質稽核失敗";
+    console.error("[cron] Scheduled data-quality audit failed.", { message });
+    return { status: "failed", error: message };
+  }
+}
 
 export async function GET(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
@@ -111,6 +144,7 @@ export async function GET(req: NextRequest) {
 
     // The primary daily direction record depends on listed T86 + TAIFEX only.
     if (!isSnapshotReadyForDailyArchive(snap)) {
+      const qualityAudit = await runScheduledQualityAudit();
       return NextResponse.json({
         ok: marketArchiveErrors.length === 0,
         partial: marketArchiveErrors.length > 0,
@@ -118,7 +152,7 @@ export async function GET(req: NextRequest) {
         reason: "上市現貨與台指期尚未取得同一交易日；個別市場快照已分開處理。",
         listedDate: snap.foreignCashNetShares.asOf,
         futuresDate: snap.futuresNetOi.asOf,
-        marketArchives, marketArchiveErrors, indexArchives,
+        marketArchives, marketArchiveErrors, indexArchives, qualityAudit,
       }, { status: marketArchiveErrors.length ? 207 : 200 });
     }
 
@@ -148,12 +182,13 @@ export async function GET(req: NextRequest) {
       return [];
     });
     if (qualityGateErrors.length) {
+      const qualityAudit = await runScheduledQualityAudit();
       return NextResponse.json({
         ok: false,
         coreSaved: false,
         qualityGate: { status: "blocked", errors: qualityGateErrors },
         reason: "核心指標數值或來源日期未通過品質閘門；保留既有核心快照，不寫入本次資料。",
-        marketArchives, marketArchiveErrors, indexArchives,
+        marketArchives, marketArchiveErrors, indexArchives, qualityAudit,
       }, { status: 207 });
     }
 
@@ -184,11 +219,12 @@ export async function GET(req: NextRequest) {
         marketArchives, marketArchiveErrors, indexArchives,
       }, { status: 500 });
     }
+    const qualityAudit = await runScheduledQualityAudit();
     return NextResponse.json({
       ok: marketArchiveErrors.length === 0,
       partial: marketArchiveErrors.length > 0,
       coreSaved: true, tradeDate: snap.tradeDate, overall: snap.overall, score: snap.score,
-      fetchedAt: snap.fetchedAt, marketArchives, marketArchiveErrors, indexArchives,
+      fetchedAt: snap.fetchedAt, marketArchives, marketArchiveErrors, indexArchives, qualityAudit,
     }, { status: marketArchiveErrors.length ? 207 : 200 });
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : "排程執行失敗";
