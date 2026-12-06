@@ -318,14 +318,14 @@ export async function POST(req: NextRequest) {
       };
     });
     const client = createClient(url, key, { auth: { persistSession: false } });
-    const existingStatus = new Map<string, string>();
+    const existingIssues = new Map<string, { status: string; first_seen_at: string }>();
     // Read current identities before writing. This both makes counts auditable
     // and lets a genuinely recurring resolved issue be reopened without
     // overwriting acknowledged / investigating / wont_fix human decisions.
     for (let offset = 0; offset < rows.length; offset += 200) {
       const keys = rows.slice(offset, offset + 200).map((row) => row.issue_key);
       const { data, error } = await client.from("data_quality_issues")
-        .select("issue_key,status").in("issue_key", keys);
+        .select("issue_key,status,first_seen_at").in("issue_key", keys);
       if (error) {
         console.error("[data-quality] Existing issue lookup failed.", { message: error.message });
         return NextResponse.json({
@@ -333,7 +333,7 @@ export async function POST(req: NextRequest) {
           code: error.code ?? null,
         }, { status: 503 });
       }
-      for (const item of data ?? []) existingStatus.set(item.issue_key, item.status);
+      for (const item of data ?? []) existingIssues.set(item.issue_key, { status: item.status, first_seen_at: item.first_seen_at });
     }
 
     // Fetch every currently-open audit issue before any write. If this read is
@@ -355,10 +355,22 @@ export async function POST(req: NextRequest) {
     }
 
     const upsertRows = rows.map((row) => {
-      const priorStatus = existingStatus.get(row.issue_key);
-      if (!shouldReopenResolvedIssue(priorStatus)) return row;
+      const prior = existingIssues.get(row.issue_key);
+      const firstSeenAt = prior?.first_seen_at ?? now;
+      if (!shouldReopenResolvedIssue(prior?.status)) {
+        // Set first_seen_at explicitly for new rows so database insert latency
+        // cannot make first_seen_at later than last_seen_at; preserve it on updates.
+        return { ...row, first_seen_at: firstSeenAt };
+      }
       // A previously resolved issue has genuinely reappeared: reopen it.
-      return { ...row, status: "open", resolved_at: null, resolution_note: null, updated_at: now };
+      return {
+        ...row,
+        first_seen_at: firstSeenAt,
+        status: "open",
+        resolved_at: null,
+        resolution_note: null,
+        updated_at: now,
+      };
     });
     if (upsertRows.length) {
       const { error } = await client.from("data_quality_issues")
@@ -372,7 +384,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const updated = rows.filter((row) => existingStatus.has(row.issue_key)).length;
+    const updated = rows.filter((row) => existingIssues.has(row.issue_key)).length;
     const created = rows.length - updated;
     const observedIssues = Number(audit.issueCount?.total ?? findings.length);
     const truncated = Boolean(audit.issueCount?.truncated);
