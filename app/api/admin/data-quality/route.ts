@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { getStaleOpenIssueKeys, isCompleteDataQualityAudit, shouldReopenResolvedIssue } from "@/lib/data-quality-lifecycle";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -355,7 +356,7 @@ export async function POST(req: NextRequest) {
 
     const upsertRows = rows.map((row) => {
       const priorStatus = existingStatus.get(row.issue_key);
-      if (priorStatus !== "resolved") return row;
+      if (!shouldReopenResolvedIssue(priorStatus)) return row;
       // A previously resolved issue has genuinely reappeared: reopen it.
       return { ...row, status: "open", resolved_at: null, resolution_note: null, updated_at: now };
     });
@@ -375,15 +376,22 @@ export async function POST(req: NextRequest) {
     const created = rows.length - updated;
     const observedIssues = Number(audit.issueCount?.total ?? findings.length);
     const truncated = Boolean(audit.issueCount?.truncated);
-    const completeAudit = !truncated &&
-      Number(audit.issueCount?.returned ?? -1) === observedIssues &&
-      rows.length === observedIssues;
+    const completeAudit = isCompleteDataQualityAudit({
+      truncated,
+      observed: observedIssues,
+      returned: Number(audit.issueCount?.returned ?? -1),
+      persisted: rows.length,
+    });
 
     let resolved = 0;
     let resolutionFailed = 0;
     if (completeAudit) {
       const currentKeys = new Set(rows.map((row) => row.issue_key));
-      const staleOpenKeys = openIssues.map((row) => row.issue_key).filter((key) => !currentKeys.has(key));
+      const staleOpenKeys = getStaleOpenIssueKeys(
+        openIssues.map((row) => row.issue_key),
+        currentKeys,
+        completeAudit,
+      );
       for (let offset = 0; offset < staleOpenKeys.length; offset += 200) {
         const batch = staleOpenKeys.slice(offset, offset + 200);
         const { data, error } = await client.from("data_quality_issues")
