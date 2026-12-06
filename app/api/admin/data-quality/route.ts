@@ -310,6 +310,24 @@ export async function POST(req: NextRequest) {
       };
     });
     const client = createClient(url, key, { auth: { persistSession: false } });
+    const existingKeys = new Set<string>();
+    // Read existing identities before the upsert so the result can distinguish
+    // newly-created rows from refreshed rows. Fail closed if this read fails:
+    // reporting guessed counts would make the audit trail misleading.
+    for (let offset = 0; offset < rows.length; offset += 200) {
+      const keys = rows.slice(offset, offset + 200).map((row) => row.issue_key);
+      const { data, error } = await client.from("data_quality_issues")
+        .select("issue_key").in("issue_key", keys);
+      if (error) {
+        console.error("[data-quality] Existing issue lookup failed.", { message: error.message });
+        return NextResponse.json({
+          error: "無法核對既有異常紀錄；本次未寫入，來源資料未被修改。",
+          code: error.code ?? null,
+        }, { status: 503 });
+      }
+      for (const item of data ?? []) existingKeys.add(item.issue_key);
+    }
+
     if (rows.length) {
       const { error } = await client.from("data_quality_issues")
         .upsert(rows, { onConflict: "issue_key", ignoreDuplicates: false });
@@ -321,12 +339,20 @@ export async function POST(req: NextRequest) {
         }, { status: 503 });
       }
     }
+    const updated = rows.filter((row) => existingKeys.has(row.issue_key)).length;
+    const created = rows.length - updated;
+    const truncated = Boolean(audit.issueCount?.truncated);
     return NextResponse.json({
       status: "persisted",
       auditStatus: audit.status,
       observedIssues: findings.length,
       persistedIssues: rows.length,
-      truncated: audit.issueCount?.truncated ?? false,
+      counts: { created, updated, resolved: 0, failed: 0 },
+      truncated,
+      resolutionSkipped: true,
+      resolutionSkippedReason: truncated
+        ? "稽核結果遭截斷；不能以未出現在部分結果中的異常推定已解決。"
+        : "目前尚未啟用經完整稽核確認的自動結案程序；保留人工處理狀態。",
       generatedAt: now,
       note: "只新增／更新異常追蹤紀錄，不修改任何來源快照；既有處理狀態不由此流程覆寫。",
     }, { headers: { "Cache-Control": "no-store" } });
