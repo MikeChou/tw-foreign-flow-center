@@ -203,9 +203,10 @@ export async function GET(req: NextRequest) {
       }, { status: 503 });
     }
     if (existing?.payload && shouldPreserveExistingSnapshot(existing.payload, snap)) {
+      const qualityAudit = await runScheduledQualityAudit();
       return NextResponse.json({
         ok: marketArchiveErrors.length === 0, partial: marketArchiveErrors.length > 0,
-        skipped: true, coreSaved: true, tradeDate: snap.tradeDate, marketArchives, marketArchiveErrors, indexArchives,
+        skipped: true, coreSaved: true, tradeDate: snap.tradeDate, marketArchives, marketArchiveErrors, indexArchives, qualityAudit,
       }, { status: marketArchiveErrors.length ? 207 : 200 });
     }
 
