@@ -10,7 +10,7 @@ const compiled = ts.transpileModule(source, {
 const moduleBox = { exports: {} };
 vm.runInNewContext(compiled, { module: moduleBox, exports: moduleBox.exports, Number, Set, Array });
 
-const { isCompleteDataQualityAudit, getStaleOpenIssueKeys, shouldReopenResolvedIssue, getSafeFirstSeenAt } = moduleBox.exports;
+const { isCompleteDataQualityAudit, getStaleOpenIssueKeys, shouldReopenResolvedIssue, getNextIssueStatus, getSafeFirstSeenAt } = moduleBox.exports;
 
 assert.equal(isCompleteDataQualityAudit({ truncated: false, observed: 4, returned: 4, persisted: 4 }), true);
 assert.equal(isCompleteDataQualityAudit({ truncated: true, observed: 4, returned: 4, persisted: 4 }), false);
@@ -23,6 +23,11 @@ assert.deepEqual(Array.from(getStaleOpenIssueKeys(["a", "b"], new Set(["b"]), fa
 assert.equal(shouldReopenResolvedIssue("resolved"), true);
 for (const status of ["open", "acknowledged", "investigating", "wont_fix", undefined]) {
   assert.equal(shouldReopenResolvedIssue(status), false);
+}
+assert.equal(getNextIssueStatus(undefined), "open", "new issues must use the open default explicitly");
+assert.equal(getNextIssueStatus("resolved"), "open", "recurring resolved issues must reopen");
+for (const status of ["open", "acknowledged", "investigating", "wont_fix"]) {
+  assert.equal(getNextIssueStatus(status), status, `upsert must preserve prior ${status} status`);
 }
 
 const now = "2026-12-06T11:00:00.000Z";
