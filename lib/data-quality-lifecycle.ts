@@ -29,3 +29,32 @@ export function getStaleOpenIssueKeys(
 export function shouldReopenResolvedIssue(priorStatus: string | undefined): boolean {
   return priorStatus === "resolved";
 }
+
+/** Always send status explicitly during upsert; omitted columns can take DB defaults. */
+export function getNextIssueStatus(priorStatus: string | undefined): string {
+  return priorStatus === "resolved" ? "open" : priorStatus ?? "open";
+}
+
+/**
+ * Keep lifecycle timestamps monotonic when repairing legacy rows.
+ * A first-seen value must be valid, no later than this observation, and no
+ * later than a valid prior last-seen value. Otherwise use the earliest safe
+ * prior boundary, or now when legacy values cannot be trusted.
+ */
+export function getSafeFirstSeenAt(
+  priorFirstSeenAt: string | null | undefined,
+  priorLastSeenAt: string | null | undefined,
+  now: string,
+): string {
+  const nowMs = Date.parse(now);
+  if (!Number.isFinite(nowMs)) return now;
+
+  const firstMs = priorFirstSeenAt ? Date.parse(priorFirstSeenAt) : Number.NaN;
+  const lastMs = priorLastSeenAt ? Date.parse(priorLastSeenAt) : Number.NaN;
+  const firstValid = Number.isFinite(firstMs) && firstMs <= nowMs;
+  const lastValid = Number.isFinite(lastMs) && lastMs <= nowMs;
+
+  if (firstValid && (!lastValid || firstMs <= lastMs)) return priorFirstSeenAt as string;
+  if (lastValid) return priorLastSeenAt as string;
+  return now;
+}
