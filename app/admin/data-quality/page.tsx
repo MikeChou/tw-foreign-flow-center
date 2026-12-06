@@ -1,3 +1,5 @@
+"use server";
+
 import { createClient } from "@supabase/supabase-js";
 import Link from "next/link";
 import { runHistoryAuditBatch, persistCurrentAudit } from "./actions";
@@ -7,6 +9,8 @@ export const revalidate = 0;
 
 type Metric = { value?: number | null; asOf?: string | null };
 type Snapshot = { trade_date: string; payload: Record<string, Metric> | null };
+type MarketRow = { market: string; trade_date: string; flow_status: string | null; quote_status: string | null };
+type IndexRow = { trade_date: string; taiex_close: number | null; otc_close: number | null; taiex_source_date: string | null; otc_source_date: string | null };
 
 const indicators = [
   ["foreignCashNetShares", "外資現貨買賣超（上市）"],
@@ -17,6 +21,22 @@ const indicators = [
   ["marginShortBalance", "融券餘額"],
 ] as const;
 
+const PAGE_SIZE = 200;
+
+/** Read bounded pages so a growing history table cannot time out one unbounded SELECT. */
+async function readInBatches<T>(
+  read: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+): Promise<{ rows: T[]; error: string | null }> {
+  const rows: T[] = [];
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const { data, error } = await read(offset, offset + PAGE_SIZE - 1);
+    if (error) return { rows: [], error: error.message };
+    const batch = data ?? [];
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE) return { rows, error: null };
+  }
+}
+
 export default async function DataQualityPage({ searchParams }: { searchParams?: Record<string, string | string[] | undefined> }) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.SUPABASE_SECRET_KEY;
@@ -25,21 +45,24 @@ export default async function DataQualityPage({ searchParams }: { searchParams?:
   }
 
   const db = createClient(url, key, { auth: { persistSession: false } });
-  const [{ data: core, error: coreError }, { data: markets, error: marketError },
-    { data: indices, error: indexError }] = await Promise.all([
-    db.from("daily_snapshots").select("trade_date,payload").order("trade_date", { ascending: true }),
-    db.from("market_daily_snapshots").select("market,trade_date,flow_status,quote_status"),
-    db.from("market_index_history").select("trade_date,taiex_close,otc_close,taiex_source_date,otc_source_date")
-      .order("trade_date", { ascending: true }),
+  const [coreResult, marketResult, indexResult] = await Promise.all([
+    readInBatches<Snapshot>((from, to) => db.from("daily_snapshots")
+      .select("trade_date,payload").order("trade_date", { ascending: true }).range(from, to)),
+    readInBatches<MarketRow>((from, to) => db.from("market_daily_snapshots")
+      .select("market,trade_date,flow_status,quote_status")
+      .order("trade_date", { ascending: true }).order("market", { ascending: true }).range(from, to)),
+    readInBatches<IndexRow>((from, to) => db.from("market_index_history")
+      .select("trade_date,taiex_close,otc_close,taiex_source_date,otc_source_date")
+      .order("trade_date", { ascending: true }).range(from, to)),
   ]);
-  const error = coreError || marketError || indexError;
-  if (error) {
-    return <main style={{ padding: 32 }}><h1>資料品質監控中心</h1><p role="alert">讀取失敗：{error.message}</p></main>;
+  const failed = [coreResult, marketResult, indexResult].find(result => result.error);
+  if (failed?.error) {
+    return <main style={{ padding: 32 }}><h1>資料品質監控中心</h1><p role="alert">讀取失敗：{failed.error}</p><p>系統已採分批讀取；請稍後重試，若持續發生將進一步檢查資料庫負載。</p></main>;
   }
 
-  const snapshots = (core ?? []) as Snapshot[];
-  const rows = markets ?? [];
-  const indexRows = indices ?? [];
+  const snapshots = coreResult.rows;
+  const rows = marketResult.rows;
+  const indexRows = indexResult.rows;
   const metricRows = indicators.map(([key, label]) => {
     const available = snapshots.filter(row => {
       const value = row.payload?.[key]?.value;
